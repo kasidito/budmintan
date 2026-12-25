@@ -1075,7 +1075,7 @@
   }
 
   /* rank emblems are pictures in img/birds (192 px for the UI, 512 px for the rank card); bump BIRD_V when they change */
-  var BIRD_V = 1;
+  var BIRD_V = 2;
   function birdSrc(k, big) { return 'img/birds/' + k + (big ? '-512' : '') + '.webp?v=' + BIRD_V; }
   function bird(i, size) {
     var b = A.BIRDS[i] || A.BIRDS[0];

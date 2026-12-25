@@ -13,7 +13,7 @@
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function mins(ts) { return ts ? Math.max(0, Math.floor((Date.now() - ts) / 60000)) : 0; }
   function clock(ms) { var d = new Date(ms); return d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
-  function bird(i, cls) { var b = BIRDS[i] || BIRDS[0]; return '<span class="bird ' + (cls || 'sm') + '" role="img" aria-label="' + b[1] + '"><img src="img/birds/' + b[0] + '.webp?v=1" alt=""></span>'; }
+  function bird(i, cls) { var b = BIRDS[i] || BIRDS[0]; return '<span class="bird ' + (cls || 'sm') + '" role="img" aria-label="' + b[1] + '"><img src="img/birds/' + b[0] + '.webp?v=2" alt=""></span>'; }
   function person(p) { return '<span class="lp">' + bird(p.b) + '<span>' + esc(p.n) + '</span></span>'; }
 
   function message(title, text) { el.innerHTML = '<section class="lhead"><h1>' + esc(title) + '</h1><p class="muted">' + esc(text) + '</p></section>'; }

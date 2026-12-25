@@ -4,7 +4,7 @@
   "private": true,
   "description": "Club night matchmaking, MMR and history for a badminton group. Static files and API on one Cloudflare Worker, data in D1.",
   "scripts": {
-    "test": "node --test tests/algo.test.js tests/merge.test.js",
+    "test": "node --test tests/algo.test.js tests/merge.test.js tests/import.test.js",
     "smoke": "node tests/smoke.js",
     "flows": "node tests/flows.js",
     "devices": "node tests/devices.js",

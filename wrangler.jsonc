@@ -1,5 +1,5 @@
-// The Budmintan API (Phase 1 of docs/MIGRATION.md). Staging only for now: there is no production database yet,
-// so the top level has a placeholder id and must not be deployed.
+// Budmintan: the site and its API. The top level is production (real data); env.staging is for trying things out.
+// Cloudflare deploys both from GitHub (Workers Builds): see Hosting in CLAUDE.md.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "budmintan",
@@ -19,7 +19,7 @@
   },
   "secrets": { "required": ["AUTH_SECRET"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "budmintan", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "d1/migrations" }
+    { "binding": "DB", "database_name": "budmintan", "database_id": "0574dda5-4204-425a-b2e0-efd5740ff6ed", "migrations_dir": "d1/migrations" }
   ],
   "ratelimits": [
     { "name": "AUTH_LIMIT", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },

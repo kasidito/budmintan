@@ -59,7 +59,7 @@ Context for anyone changing this repo. Read it before editing. Keep it current w
 ## Sync (`js/app.js`, `js/db.js`)
 
 - **A night (session) opens lazily**: signing in does not create one. The first change that belongs to a night (check-in, draw, result, MMR edit) creates it in `runSync` (`openOrCreateSession`; on unique-violation it joins the open night). End day leaves no open night. An open night from an earlier date that was never used is re-dated on sign-in.
-- Every change: `changed()` → write local cache (`bmm-cache-<userId>-<clubId>`, flag `dirty`; the last club is remembered in `bmm-club-<userId>`) → debounce 1.2 s → `sync_session` RPC.
+- Every change: `changed()` → write local cache (`bmm-cache-<userId>-<clubId>`, flag `dirty`; the last club is remembered in `bmm-club-<userId>`) → debounce 1.2 s → `POST …/sync`.
 - Sync stores the night's players, matches, edits and the `state` snapshot in one batch, writing only rows that changed. `S.sync.rev` is the version this device last saw; every try has a new `save_id`, kept in `S.sync.tried` and in the state (`state.save`), so a save whose answer was lost is recognised as our own.
 - Failure: keep `dirty`, retry every 10 s and on `online`. The header pill shows the status; tapping it retries.
 - Boot: an unsynced local cache for the same session beats the server snapshot.
@@ -106,7 +106,7 @@ Context for anyone changing this repo. Read it before editing. Keep it current w
 ## Commands
 
 ```bash
-npm test          # tests/algo.test.js + tests/merge.test.js
+npm test          # tests/algo.test.js + tests/merge.test.js + tests/import.test.js
 npm run e2e       # Playwright: tests/smoke.js (iPad evening) + tests/flows.js (phone and iPad evening, undo, admins, clubs, password, courtside basics) + tests/devices.js (two devices, offline, conflicts) + tests/a11y.js (axe + 44 px), against the real Worker on a local D1 (tests/app-server.js). The long ones run their parts at the same time (tests/parts.js). Playwright is pinned to 1.56.1; every UI suite opens the browser through tests/browser.js, which uses /opt/pw-browsers/chromium when it exists.
 npm run explore   # seeded random long run with invariant checks (phone/iPad, light/dark)
 npm run test:db   # old Supabase: all migrations in PGlite + per-user permission checks (tests/db/permissions.sql)
@@ -141,7 +141,7 @@ In `.claude/skills/`; sources and local changes in `THIRD_PARTY.md` there. When 
 - Rank rows use `.podium`, not `.top` (`.top` is the header).
 - Look is design C "sports club app" (chosen Oct 2026): font Prompt, navy ink `--accent`, lime `--hi`. Light: pale page, white cards, navy gradient `--banner` (`.board`, `.strip`, `.hero`) and `--panel` (court) with white team cards. Dark: navy surfaces. Owner asked for **no stripes anywhere**.
 - App name shown in the UI is **Budmintan** (header, login, home-screen name).
-- Theme: Settings → สีของแอป (auto / light / dark), stored per device in localStorage `bmm-theme`, applied by a tiny inline script in `<head>` as `html[data-theme]`. The header sun/moon button (`#themeBtn`, between undo and settings) flips light/dark directly.
+- Theme: Settings → สีของแอป (auto / light / dark), stored per device in localStorage `bmm-theme`, applied by `js/first.js` as `html[data-theme]`. The header sun/moon button (`#themeBtn`, between undo and settings) flips light/dark directly.
 - Board mode (big text, hidden buttons) was removed on 22 Oct 2026 at the owner's request: without live sync between devices it had no use. An old `S.board` in a stored state is ignored.
 - Phone and tablet portrait: the menu (`.tabs`) is a floating pill fixed at the bottom; the courts dock sits above it. From 1000px the menu moves into the header.
 - Court: header row (name, mode chip, time, `.redraw` สุ่มใหม่), then the `.match` panel: two `.team` cards split by the net with a lime VS; each team card has its own `.won` (ทีมนี้ชนะ) button, as in the owner's light mockup. บันทึกผล appears under the panel once a winner is picked.

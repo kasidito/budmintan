@@ -90,9 +90,10 @@ export async function sync(ctx: Ctx) {
                 where id = ?1 and club_id = ?2 and status = 'open' and rev = ?4 and save_id is not ?3 returning rev`)
       .bind(sid, club, saveId, rev, JSON.stringify(state), modes.length, JSON.stringify(modes), flex),
 
+    // +club_id: look each player up by id, not every player of the club for every person here
     step(`update players set level = r.level, start_mmr = r.mmr, career_games = r.games, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
           from (select value ->> 'id' as id, value ->> 'level' as level, value ->> 'mmr' as mmr, value ->> 'games' as games from json_each(?4)) r
-          where players.id = r.id and players.club_id = ?2 and ${mine}
+          where players.id = r.id and +players.club_id = ?2 and ${mine}
             and (players.level <> r.level or players.start_mmr <> r.mmr or players.career_games <> r.games)`, jPeople),
 
     step(`delete from session_players where session_id = ?1 and club_id = ?2 and ${mine}
@@ -146,7 +147,7 @@ export async function close(ctx: Ctx) {
     // changes() is the number of rows the statement above touched: the ratings move only together with the closing
     db.prepare(`update players set start_mmr = r.mmr, start_sigma = r.sigma, career_games = r.games, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 from (select value ->> 'id' as id, value ->> 'mmr' as mmr, value ->> 'sigma' as sigma, value ->> 'games' as games from json_each(?1)) r
-                where players.id = r.id and players.club_id = ?2 and changes() > 0`).bind(JSON.stringify(carry), club),
+                where players.id = r.id and +players.club_id = ?2 and changes() > 0`).bind(JSON.stringify(carry), club),
     db.prepare('select status, rev, save_id from sessions where id = ? and club_id = ?').bind(sid, club),
   ]);
   ctx.written = written(rs);

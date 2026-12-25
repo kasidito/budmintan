@@ -19,7 +19,7 @@
     { "binding": "DB", "database_name": "budmintan", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "d1/migrations" }
   ],
   "ratelimits": [
-    { "name": "AUTH_LIMIT", "namespace_id": "4101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "AUTH_LIMIT", "namespace_id": "4101", "simple": { "limit": 20, "period": 60 } },
     { "name": "LIVE_LIMIT", "namespace_id": "4102", "simple": { "limit": 300, "period": 60 } }
   ]
 }

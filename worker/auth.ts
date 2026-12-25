@@ -5,7 +5,7 @@ import { COOKIE, SESSION_MS, cookieFor, hex, requireUser, sha256 } from './acces
 import type { Ctx } from './index';
 import * as v from './validate';
 
-const TRIES = 10, WINDOW_MS = 15 * 60_000;
+const TRIES = 10, ACCOUNT_TRIES = 100, WINDOW_MS = 15 * 60_000;
 
 function randomToken(): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -32,14 +32,15 @@ function newSession(ctx: Ctx, userId: string, tokenHash: string): D1PreparedStat
 export async function signIn(ctx: Ctx) {
   const email = v.email(ctx.body.email), key = v.key(ctx.body.key), { env, db } = ctx, now = Date.now();
   await limit(ctx);
-  // Counted before checking, in one statement, so many tries sent at once cannot slip past the limit.
-  const failKey = hex(await mac(env, `try:${email}|${ctx.ip}`));
-  const counted = await db.prepare(
+  // Counted before checking, in one statement each, so many tries sent at once cannot slip past a limit: first this
+  // email from this address, then this email from anywhere.
+  const failKey = hex(await mac(env, `try:${email}|${ctx.ip}`)), accountKey = hex(await mac(env, `try:${email}`));
+  const count = (key: string, most: number) => db.prepare(
     `insert into login_failures (key, count, since) values (?1, 1, ?2)
      on conflict (key) do update set count = iif(since < ?3, 1, count + 1), since = iif(since < ?3, ?2, since)
      where count < ?4 or since < ?3 returning count`,
-  ).bind(failKey, now, now - WINDOW_MS, TRIES).first();
-  if (!counted) throw new ApiError(429, 'too_many_tries');
+  ).bind(key, now, now - WINDOW_MS, most).first();
+  if (!await count(failKey, TRIES) || !await count(accountKey, ACCOUNT_TRIES)) throw new ApiError(429, 'too_many_tries');
 
   const row = await db.prepare('select id, email, pw_salt, pw_hash from users where email = ?').bind(email)
     .first<{ id: string; email: string; pw_salt: string | null; pw_hash: string | null }>();
@@ -50,7 +51,7 @@ export async function signIn(ctx: Ctx) {
 
   const token = randomToken();
   await db.batch([
-    db.prepare('delete from login_failures where key = ? or since < ?').bind(failKey, now - 86400_000),
+    db.prepare('delete from login_failures where key in (?, ?) or since < ?').bind(failKey, accountKey, now - 86400_000),
     db.prepare('delete from auth_sessions where user_id = ? and expires_at < ?').bind(row.id, now),
     newSession(ctx, row.id, await sha256(token)),
     db.prepare('update users set last_sign_in_at = ? where id = ?').bind(new Date(now).toISOString(), row.id),
@@ -92,17 +93,17 @@ export async function linkInfo(ctx: Ctx) {
 }
 export async function useLink(ctx: Ctx) {
   await limit(ctx);
-  const { db } = ctx, key = v.key(ctx.body.key);
-  const used = await db.prepare('delete from password_links where token_hash = ? and expires_at > ? returning user_id')
-    .bind(await linkHash(ctx), Date.now()).first<{ user_id: string }>();
-  if (!used) throw refused('bad_link');
-  const { salt, hash } = await hashKey(ctx.env, key), token = randomToken();
-  const [, , , user] = await db.batch<{ id: string; email: string }>([
-    db.prepare('delete from auth_sessions where user_id = ?').bind(used.user_id),
-    db.prepare('delete from password_links where user_id = ?').bind(used.user_id),
-    newSession(ctx, used.user_id, await sha256(token)),
-    db.prepare('update users set pw_salt = ?, pw_hash = ?, last_sign_in_at = ? where id = ? returning id, email').bind(salt, hash, new Date().toISOString(), used.user_id),
+  const { db } = ctx, { salt, hash } = await hashKey(ctx.env, v.key(ctx.body.key)), link = await linkHash(ctx), token = randomToken(), now = Date.now();
+  // One transaction: the link is gone only if the password is set, and a second use finds no owner.
+  const owner = '(select user_id from password_links where token_hash = ?1 and expires_at > ?2)';
+  const [user] = await db.batch<{ id: string; email: string }>([
+    db.prepare(`update users set pw_salt = ?3, pw_hash = ?4, last_sign_in_at = ?5 where id = ${owner} returning id, email`).bind(link, now, salt, hash, new Date(now).toISOString()),
+    db.prepare(`delete from auth_sessions where user_id = ${owner}`).bind(link, now),
+    db.prepare('insert into auth_sessions (token_hash, user_id, expires_at) select ?3, user_id, ?4 from password_links where token_hash = ?1 and expires_at > ?2')
+      .bind(link, now, await sha256(token), now + SESSION_MS),
+    db.prepare(`delete from password_links where user_id = ${owner}`).bind(link, now),
   ]);
+  if (!user?.results[0]) throw refused('bad_link');
   ctx.cookie = cookieFor(token, SESSION_MS / 1000);
-  return { user: user?.results[0] };
+  return { user: user.results[0] };
 }

@@ -74,7 +74,7 @@ export async function sync(ctx: Ctx) {
   const { db, body, club, id: sid } = ctx;
   const rev = v.int(body.rev, 'rev', 1, 1e9), saveId = v.saveId(body.save_id), modes = courts(body.court_modes), state = v.object(body.state, 'state');
   const matches = cleanMatches(body.matches), people = cleanPlayers(body.players);
-  const edits = v.list(body.adjustments, 'adjustments', 1000).map((raw, i) => {
+  const edits = v.list(body.adjustments, 'adjustments', 20_000).map((raw, i) => {
     const a = v.object(raw, 'adjustment');
     return { idx: i, id: v.id(a.id), at: v.int(a.at, 'at', 0, 500), to: v.int(a.to, 'to', -9999, 99999) };
   });
@@ -163,19 +163,20 @@ export async function importDay(ctx: Ctx) {
     return { seq: v.int(m.seq, 'seq', 1, 1000), mode: v.oneOf(m.mode, 'mode', v.MODES), a, b, w: v.int(m.w, 'winner', 0, 1) };
   });
   v.unique(matches.map((m) => m.seq), 'seq');
-  const had = await db.prepare('select id from sessions where club_id = ? and save_id = ?').bind(club, saveId).first<{ id: number }>();
-  if (had) return had.id;
+  // Sent twice, the second one finds the night already there and adds nothing.
   const ended = v.time(body.ended_at, 'ended_at') ?? new Date().toISOString(), sid = '(select max(id) from sessions where club_id = ?1 and save_id = ?2)';
   const rs = await db.batch<{ id: number }>([
     db.prepare(`insert into sessions (club_id, title, played_on, court_count, court_modes, status, ended_at, state, save_id)
-                values (?, ?, ?, 3, '["normal","normal","normal"]', 'closed', ?, ?, ?) returning id`)
+                select ?1, ?2, ?3, 3, '["normal","normal","normal"]', 'closed', ?4, ?5, ?6
+                 where not exists (select 1 from sessions where club_id = ?1 and save_id = ?6)`)
       .bind(club, title, bangkokToday(), ended, JSON.stringify({ importedDay: day }), saveId),
     db.prepare(`insert into matches (club_id, session_id, seq, court, mode, team_a, team_b, winner, ended_at)
-                select ?1, ${sid}, value ->> 'seq', 0, value ->> 'mode', value ->> 'a', value ->> 'b', value ->> 'w', ?4 from json_each(?3)`)
+                select ?1, ${sid}, value ->> 'seq', 0, value ->> 'mode', value ->> 'a', value ->> 'b', value ->> 'w', ?4 from json_each(?3) where true on conflict do nothing`)
       .bind(club, saveId, JSON.stringify(matches), ended),
     db.prepare(`insert into match_players (club_id, session_id, seq, player_id, team, won)
-                select ?1, ${sid}, value ->> 'seq', value ->> 'id', value ->> 'team', value ->> 'won' from json_each(?3)`)
+                select ?1, ${sid}, value ->> 'seq', value ->> 'id', value ->> 'team', value ->> 'won' from json_each(?3) where true on conflict do nothing`)
       .bind(club, saveId, JSON.stringify(matches.flatMap((m) => [m.a, m.b].flatMap((t, team) => t.map((id) => ({ seq: m.seq, id, team, won: team === m.w ? 1 : 0 })))))),
+    db.prepare('select id from sessions where club_id = ? and save_id = ?').bind(club, saveId),
   ]);
-  return rs[0]!.results[0]!.id;
+  return rs[3]!.results[0]!.id;
 }

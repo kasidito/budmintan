@@ -111,6 +111,36 @@ test('an expired session is nobody; a session past half its life is extended', a
   assert.equal((await c.get('/auth/me')).body.user, null);
 });
 
+test('a session extended by a request that is refused still reaches the browser', async () => {
+  const c = await client('owner');
+  await sql('update auth_sessions set expires_at = ?', Date.now() + 10 * 86400e3).run();
+  const r = await c.get('/clubs/2/players');
+  assert.equal(r.status, 403); assert.match(r.cookie ?? '', /Max-Age=2592000/);
+});
+
+test('a link is not used up when setting the password fails', async () => {
+  await link('owner', 'keep');
+  await sql("create trigger broken before update on users begin select raise(abort, 'broken'); end").run();
+  const c = await client(null), body = { token: TOKEN('keep'), key: await keyFor(EMAIL.owner, PASSWORD) };
+  assert.equal((await c.post('/auth/link', body)).status, 500);
+  await sql('drop trigger broken').run();
+  assert.equal((await c.post('/auth/link', body)).status, 200);
+});
+
+test('changing address inside one IPv6 network does not give new tries', async () => {
+  await client('owner');
+  const bad = await keyFor(EMAIL.owner, 'wrong'), got = [];
+  for (let i = 1; i <= 12; i++) { const c = await client(null); c.ip = `2001:db8:1:2::${i.toString(16)}`; got.push((await c.post('/auth/sign-in', { email: EMAIL.owner, key: bad })).status); }
+  assert.deepEqual(got.slice(9), [401, 429, 429]);
+});
+
+test('one account has a limit over all addresses together', async () => {
+  await client('owner');
+  const bad = await keyFor(EMAIL.owner, 'wrong');
+  const got = await Promise.all(Array.from({ length: 105 }, async (_, i) => { const c = await client(null); c.ip = '198.51.100.' + (i + 1); return (await c.post('/auth/sign-in', { email: EMAIL.owner, key: bad })).status; }));
+  assert.deepEqual([401, 429].map((s) => got.filter((x) => x === s).length), [100, 5]);
+});
+
 test('a new password signs out every other device and keeps this one', async () => {
   const a = await client('owner'), b = await client(null);
   await b.post('/auth/sign-in', { email: EMAIL.owner, key: await keyFor(EMAIL.owner, PASSWORD) });

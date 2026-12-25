@@ -57,7 +57,15 @@ const ROUTES = ([['public', PUBLIC], ['user', USER], ['club', CLUB]] as const).f
   access, method, path, handler, pattern: new RegExp('^/api' + path.replace(/:(\w+)/g, '(?<$1>[1-9]\\d{0,14})') + '$'),
 })));
 
-async function answer(request: Request, env: Env, log: { route: string; written: number }): Promise<{ data: unknown; cookie: string | null }> {
+/* What a limit counts by: an IPv4 address, or the /64 an IPv6 address is in, because one person owns the whole /64. */
+function network(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const [head = '', tail] = ip.toLowerCase().split('::'), a = head ? head.split(':') : [], b = tail ? tail.split(':') : [];
+  const full = tail === undefined ? a : [...a, ...Array<string>(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b];
+  return full.slice(0, 4).map((x) => parseInt(x, 16).toString(16)).join(':') + '::/64';
+}
+
+async function answer(request: Request, env: Env, log: { route: string; written: number; cookie: string | null }): Promise<unknown> {
   const url = new URL(request.url), here = ROUTES.filter((r) => r.pattern.test(url.pathname));
   if (!here.length) throw new ApiError(404, 'not_found');
   log.route = here[0]!.path;
@@ -67,34 +75,33 @@ async function answer(request: Request, env: Env, log: { route: string; written:
   // The cookie is also sent by other sites' forms in some browsers; a write must come from this site's own pages.
   if (writes && request.headers.get('origin') !== url.origin) throw new ApiError(403, 'bad_origin');
 
-  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
+  const ip = network(request.headers.get('cf-connecting-ip') ?? 'unknown');
   if (route.path === '/live' && !(await env.LIVE_LIMIT.limit({ key: ip })).success) throw new ApiError(429, 'too_many_requests');
   const args = route.pattern.exec(url.pathname)?.groups ?? {}, { user, cookie } = await whoIs(request, env.DB);
+  log.cookie = cookie;                  // kept outside so that a refused request also delivers an extended session
   const ctx: Ctx = { env, db: env.DB, url, ip, user, body: {}, club: Number(args.club ?? 0), id: Number(args.id ?? 0), cookie, written: 0 };
   if (route.access !== 'public') requireUser(user);
   if (route.access === 'club') requireClub(requireUser(user), ctx.club);
   if (writes) ctx.body = await readBody(request);
   try {
-    const data = await route.handler(ctx);
-    return { data, cookie: ctx.cookie };
-  } finally { log.written = ctx.written; }
+    return await route.handler(ctx);
+  } finally { log.written = ctx.written; log.cookie = ctx.cookie; }
 }
 
 export default {
   async fetch(request, env): Promise<Response> {
-    const t0 = Date.now(), log = { route: 'none', written: 0 };
+    const t0 = Date.now(), log = { route: 'none', written: 0, cookie: null as string | null };
     const headers = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     let status = 200, data: unknown, failure: string | undefined;
     try {
-      const r = await answer(request, env, log);
-      data = r.data ?? null;
-      if (r.cookie) headers.set('set-cookie', r.cookie);
+      data = (await answer(request, env, log)) ?? null;
     } catch (e) {
       const known = e instanceof ApiError ? e : fromDatabase(e);
       status = known?.status ?? 500;
       data = { error: known?.error ?? 'server_error', code: known?.code ?? null, ...known?.more };
       failure = known?.error ?? (e instanceof Error ? e.message.slice(0, 300) : 'unknown');
     }
+    if (log.cookie) headers.set('set-cookie', log.cookie);
     // The route's pattern, never the address, the person, or anything they typed.
     const line = JSON.stringify({ method: request.method, route: log.route, status, ms: Date.now() - t0, written: log.written, error: failure });
     if (status >= 500) console.error(line); else console.log(line);

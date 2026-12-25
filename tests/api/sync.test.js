@@ -186,6 +186,19 @@ test('a day from the old app is imported once, closed, with its matches', async 
   assert.deepEqual(d.matches[0].match_players.map((x) => [x.player_id, x.won, x.rating_after]), [[1, false, null], [2, false, null], [3, true, null], [4, true, null]]);
 });
 
+test('the same import sent twice at once is stored once', async () => {
+  const c = await client('owner'), body = { save_id: saveId(), title: 'วันเก่า', ended_at: null, day: { matches: [] }, matches: [{ seq: 1, mode: 'normal', a: [1, 2], b: [3, 4], w: 1 }] };
+  const rs = await Promise.all([1, 2, 3].map(() => c.post('/clubs/1/sessions/import', body)));
+  assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]); assert.equal(new Set(rs.map((r) => r.body)).size, 1);
+  assert.equal((await all('select * from sessions')).length, 1); assert.equal((await all('select * from match_players')).length, 4);
+});
+
+test('a night with thousands of MMR edits can still be saved', async () => {
+  const c = await client('owner'), s = await open(c);
+  const r = await save(c, s, night({ adjustments: Array.from({ length: 3000 }, (_, i) => ({ id: 1 + (i % 6), at: 0, to: 1500 })) }));
+  assert.equal(r.status, 200);
+});
+
 test('a full night (24 people, 40 matches) stays far below the free allowance', async () => {
   const require = createRequire(import.meta.url); globalThis.window = globalThis;
   const A = require('../../js/algo.js').ratings ? require('../../js/algo.js') : globalThis.Algo;

@@ -88,6 +88,18 @@ Context for anyone changing this repo. Read it before editing. Keep it current w
 - `players.name` is unique case-insensitively within a club. Removing a member sets `active = false`; history is kept.
 - Only one `open` session per club (partial unique index `sessions_one_open`).
 
+## The new backend (`worker/`, `d1/`; Phase 1 of `docs/MIGRATION.md`)
+
+The live app does not use it yet: `js/db.js` still talks to Supabase until step 3.
+
+- One Cloudflare Worker in strict TypeScript with no runtime dependency. `worker/index.ts` holds every route in three lists, and the list decides who may call it: `PUBLIC`, `USER`, `CLUB` (`requireClub` runs before the handler). A new `CLUB` route must also be added to `ROUTES` in `tests/api/access.test.js`; a test fails until it is.
+- The database refuses rows that mix two clubs through its two-column foreign keys, even if a check in the code is forgotten.
+- **A night has a version** (`sessions.rev`). `sync` and `close` send the `rev` they last saw and a `save_id` made once per save. Older `rev`: nothing is written, 409 `CONFLICT` with the current `rev`. Same `save_id` again: success, nothing written. Night closed: `P0002`.
+- Error codes match what `app.js` already knows: `23505` duplicate, `P0002` night not open, `P0001` refused, `42501` not yours, `22023` bad input.
+- Sign-in: the browser sends PBKDF2 of the password, the Worker stores an HMAC of that with a per-user salt and `AUTH_SECRET` (a Worker secret, never in the repo). Changing `AUTH_SECRET` makes every password invalid.
+- Logs hold the route pattern, status, time and rows written. Never log a name, email, address, token or full URL.
+- Secret tokens go in the request body, never in a URL.
+
 ## Commands
 
 ```bash
@@ -95,6 +107,8 @@ npm test          # node --test tests/algo.test.js
 npm run e2e       # Playwright: tests/smoke.js (iPad evening) + tests/flows.js (phone, edge cases, undo, admins, clubs, password, courtside basics) + tests/a11y.js (axe + 44 px) against tests/fake-supabase.js. Playwright is pinned to 1.56.1; every UI suite opens the browser through tests/browser.js, which uses /opt/pw-browsers/chromium when it exists.
 npm run explore   # seeded random long run with invariant checks (phone/iPad, light/dark)
 npm run test:db   # all migrations in PGlite + per-user permission checks (tests/db/permissions.sql)
+npm run test:api  # the real Worker on a local D1 (tests/api): sign-in, permissions, sync
+npm run typecheck # wrangler types + tsc for worker/
 npm run uat       # walks docs/UAT.md and prints PASS / FAIL / MANUAL per line (results kept in docs/UAT-results.md)
 ```
 

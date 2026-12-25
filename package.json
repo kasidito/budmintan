@@ -11,12 +11,16 @@
     "test:db": "node tests/db/permissions.mjs",
     "explore": "node tests/explore.js",
     "uat": "node tests/uat.js",
-    "stamp": "node tools/stamp.js"
+    "stamp": "node tools/stamp.js",
+    "test:api": "node --test --test-concurrency=1 tests/api/*.test.js",
+    "typecheck": "wrangler types worker/worker-configuration.d.ts && tsc -p worker"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.2.17",
     "axe-core": "4.10.3",
     "playwright": "1.56.1",
-    "qrcode-generator": "1.4.4"
+    "qrcode-generator": "1.4.4",
+    "typescript": "7.0.2",
+    "wrangler": "4.173.1"
   }
 }

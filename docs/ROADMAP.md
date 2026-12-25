@@ -4,7 +4,7 @@ Status as of 25 Dec 2026. Owner decides order; update this file when something s
 
 ## Now: move to Cloudflare
 
-Supabase is paused and the app is moving to a Cloudflare Worker + D1 ([MIGRATION.md](MIGRATION.md), Phase 1). Rows 1 and 8 below are no longer needed: the new sign-in has no email.
+The app moved from Supabase to a Cloudflare Worker + D1 on 25 Dec 2026 ([MIGRATION.md](MIGRATION.md), Phase 1). Rows 1 and 8 below are no longer needed: the new sign-in has no email.
 
 ## Before the move: get to UAT
 

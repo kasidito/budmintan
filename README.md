@@ -45,7 +45,7 @@ js/algo.js            matching, MMR and parsing rules — pure functions, unit t
 js/merge.js           what to keep when two devices saved the same night
 js/db.js              calls to the API
 js/app.js             UI, local cache, background sync
-supabase/             the old backend, kept until the data has moved
+supabase/             the old backend, kept as the way back
 tests/                unit, API and end-to-end tests, the last two on the real Worker with a local D1
 docs/UAT.md           user acceptance test checklist
 CLAUDE.md             decisions and conventions for anyone (or any AI) changing the code
@@ -60,10 +60,10 @@ One Cloudflare Worker serves both the static files and `/api`, with its data in 
 1. `npm ci --ignore-scripts`, then set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 2. Database: `npx wrangler d1 migrations apply DB --env staging --remote`.
 3. Secret, once per Worker: `npx wrangler secret put AUTH_SECRET --env staging` (32 random bytes). Changing it later makes every password invalid.
-4. Deploy: `npx wrangler deploy --env staging`. Without `--env staging` it is production, which has no database yet ([docs/MIGRATION.md](docs/MIGRATION.md)).
+4. Deploy: Cloudflare does it from GitHub (Workers Builds). `main` goes to production, the working branch to staging. By hand: `npx wrangler deploy --env staging`; without `--env staging` it is production.
 5. First admin: add the `users`, `clubs` and `club_admins` rows, then `node tools/password-link.js <email> --env=staging` prints a single-use link that sets the password. After that admins invite each other from Settings → ผู้ดูแลก๊วน.
 
-Only the files named in `.assetsignore` are public. The old Supabase project (`supabase/`) is **paused and must not be deleted**: it still holds the history until the data has moved.
+Only the files named in `.assetsignore` are public. The old Supabase project (`supabase/`) is **paused and must not be deleted**: it is the last copy of the data as it was before the move on 25 Dec 2026.
 
 ## Tests
 

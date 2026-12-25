@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/* Moves the old Supabase data into D1 (docs/MIGRATION.md, Phase 1 step 4). Reads the "Database backup" file of the paused project.
+/* Moves the old Supabase data into D1 (docs/MIGRATION.md, Phase 1 step 4). Reads the "Database backup" file of the paused project,
+   or a JSON file with the same tables (see parse).
    node tools/import-supabase.js sql <backup> <out.sql>            turns the backup into SQL for an empty D1 database
    npx wrangler d1 execute DB --remote --file <out.sql>
    node tools/import-supabase.js check <backup> [--env=staging | --local]     compares every value of every row with the database
@@ -14,6 +15,9 @@ function read(file) { const b = fs.readFileSync(file); return (b[0] === 0x1f && 
 const ESC = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
 const field = s => s === '\\N' ? null : s.replace(/\\(.)/gs, (_, c) => ESC[c] || c);
 function parse(text) {
+  if (text[0] === '{') {                                 // the same tables as JSON, every value as Postgres prints it: {"public.clubs": [{"id": "1", ...}]}
+    return Object.fromEntries(Object.entries(JSON.parse(text)).map(([k, rows]) => [k, { cols: rows.length ? Object.keys(rows[0]) : null, rows }]));
+  }
   const tables = {}, lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const m = /^COPY ("?[\w]+"?\."?[\w]+"?) \((.*)\) FROM stdin;\r?$/.exec(lines[i]); if (!m) continue;
@@ -29,7 +33,7 @@ function parse(text) {
 }
 
 const num = x => { if (x == null) return null; const n = Number(x); if (!Number.isFinite(n)) throw new Error('not a number'); return n; };
-const bool = x => { if (x !== 't' && x !== 'f') throw new Error('not a boolean'); return x === 't' ? 1 : 0; };
+const bool = x => { const n = { t: 1, true: 1, f: 0, false: 0 }[x]; if (n == null) throw new Error('not a boolean'); return n; };
 const time = x => x == null ? null : new Date(x.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00')).toISOString();
 function list(x) {                                       // {a,"b c"}
   const out = [], re = /"((?:[^"\\]|\\.)*)"|([^,{}]+)/gs; let m;
@@ -47,7 +51,7 @@ const TABLES = Object.keys(KEYS);
 function convert(t) {
   const get = (name, cols) => {
     if (!t[name]) throw new Error('the backup has no ' + name);
-    const gone = cols.split(' ').filter(c => !t[name].cols.includes(c)); if (gone.length) throw new Error(name + ' has no column ' + gone.join(', '));
+    const gone = cols.split(' ').filter(c => t[name].cols && !t[name].cols.includes(c)); if (gone.length) throw new Error(name + ' has no column ' + gone.join(', '));
     return t[name].rows;
   };
   const clubs = get('public.clubs', 'id name created_at created_by'), admins = get('public.club_admins', 'club_id user_id created_at');

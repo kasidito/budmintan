@@ -73,6 +73,10 @@ test('new rows get ids after the old ones', () => {
   const { db } = load(backup()); db.exec("insert into players (club_id, name, name_key) values (1, 'new', 'new')");
   assert.equal(db.prepare("select id from players where name = 'new'").get().id, 9);
 });
+test('the same tables as JSON give the same rows', () => {
+  const t = Object.fromEntries(Object.entries(I.parse(backup())).map(([k, v]) => [k, v.rows.map(r => ({ ...r, ...(r.active ? { active: r.active === 't' ? 'true' : 'false' } : {}), ...(r.won ? { won: r.won === 't' ? 'true' : 'false' } : {}) }))]));
+  assert.deepEqual(I.convert(I.parse(JSON.stringify(t))).rows, I.convert(I.parse(backup())).rows);
+});
 test('a gzipped backup reads the same', () => {
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'imp-')), 'b.gz'); fs.writeFileSync(f, zlib.gzipSync(backup()));
   assert.equal(I.read(f), backup());

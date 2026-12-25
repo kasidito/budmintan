@@ -9,7 +9,7 @@ Update this table at every gate. Work only on the first phase that is not Done.
 | Phase | Goal | Status |
 |---|---|---|
 | 0 | Real nights on the current app | Closed 25 Dec 2026: the database is paused, so the real nights are played after Phase 1 |
-| 1 | One Cloudflare Worker + D1, staging | In progress (step 3 built and on staging; next is step 4, moving the data) |
+| 1 | One Cloudflare Worker + D1, staging | Live since 25 Dec 2026. Done after the owner has checked it on the real iPad and played the first night on it |
 | 2 | TypeScript + Vite, UI unchanged | Not started |
 | 3 | Preact, one tab at a time | Not started |
 | 4 | Sell-ready (outline only) | Not started |
@@ -73,7 +73,10 @@ Steps:
    The e2e suites run against the real Worker on a local D1, replacing `tests/fake-supabase.js`. Pages opened on `github.io` forward to the new address.
    Built 25 Dec 2026 (`js/merge.js`, `startMerge` in `js/app.js`, `tests/devices.js`). Main device for checks: 11-inch iPad on its side (owner, 25 Dec 2026).
 4. Move the data. The owner frees a Supabase slot and resumes the project; open the old app on every device that used it and wait for "saved", because unsynced data does not follow to a new address. Export every table with its ids and the admins' emails, **outside this public repo**. Import with the same ids, then compare row counts, every member's MMR and every result.
+   Done 25 Dec 2026: exported with a checksum, imported with `tools/import-supabase.js`, every value of every row compared. The owner confirmed that no device held unsaved results.
 5. Merge step 3 after the owner's OK.
+
+Checked on staging, 25 Dec 2026 (iPad landscape, Chromium): an evening of 24 people and 40 matches with two devices and one conflict stored 40 matches, no losses or doubles, about 450 rows written by the saves; a restore with Time Travel took 3 seconds and gave back identical totals. CPU median 2 to 3 ms; the 99th percentile was 10 to 21 ms, over the 10 ms of the free plan, on a few requests per run. Cloudflare failed none of them. Watch this in the first real nights.
 
 Done when: a full trial night (24 people, about 40 matches) works on the real address and writes no more than 10,000 rows; CPU of sign-in and sync is measured on the deployed Worker; a database restore was rehearsed on staging; `/CLAUDE.md` and `/docs/` return 404; Status says Done.
 

@@ -1,0 +1,9 @@
+// Deployed by hand, only when it changes: npx wrangler deploy -c tools/old-address/wrangler.jsonc
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "budmintan",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false
+}

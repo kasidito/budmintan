@@ -3,7 +3,7 @@
   'use strict';
   // the app moved here from GitHub Pages (docs/MIGRATION.md): bookmarks and old links carry on to the new address
   if (/\.github\.io$/.test(location.hostname)) {
-    location.replace('https://budmintan.budmintan.workers.dev/' + (/live\.html$/.test(location.pathname) ? 'live.html' : '') + location.hash);
+    location.replace('https://app.budmintan.workers.dev/' + (/live\.html$/.test(location.pathname) ? 'live.html' : '') + location.hash);
     return;
   }
   try {                                                  // theme chosen in Settings (per device)

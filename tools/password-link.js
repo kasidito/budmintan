@@ -10,4 +10,4 @@ const token = crypto.randomBytes(32).toString('base64url'), hash = crypto.create
 const command = `insert into password_links (token_hash, user_id, expires_at) select '${hash}', id, ${Date.now() + 86400e3} from users where email = '${email}' returning user_id`;
 const out = JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--remote', '--json', ...(env ? ['--env', env] : []), '--command', command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }));
 if (!out[0].results.length) { console.error('no account with that email'); process.exit(1); }
-console.log(`https://budmintan${env ? '-' + env : ''}.budmintan.workers.dev/#password=${token}`);
+console.log(`https://${env ? 'budmintan-' + env : 'app'}.budmintan.workers.dev/#password=${token}`);

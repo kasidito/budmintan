@@ -36,7 +36,7 @@ module.exports = { toSql, statements };
 if (require.main === module) {
   const args = process.argv.slice(2), env = args.filter(a => a.startsWith('--env=')).flatMap(a => ['--env', a.slice(6)]), [what, day, target] = args.filter(a => !a.startsWith('--'));
   const ask = (db, command) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', db, '--remote', '--json', ...env, '--command', command], { encoding: 'utf8', maxBuffer: 1 << 29, stdio: ['ignore', 'pipe', 'inherit'] }));
-  const load = () => { const r = ask('BACKUP', `select * from copies where day = '${day}'`)[0].results; if (!r.length) { console.error('no copy of ' + day); process.exit(1); } return r; };
+  const load = () => { const r = ask('BACKUP', `select * from copies where day = '${day}' and day in (select day from days)`)[0].results; if (!r.length) { console.error('no complete copy of ' + day); process.exit(1); } return r; };
   const ready = /^\d{4}-\d\d-\d\d$/.test(day || '') && target;
   if (what === 'list') {
     for (const d of ask('BACKUP', 'select d.day, d.made_at, d.row_count, sum(length(c.data)) as size from days d join copies c on c.day = d.day group by d.day order by d.day')[0].results) {

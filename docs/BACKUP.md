@@ -1,6 +1,6 @@
 # Backups
 
-Every day at 03:17 (Bangkok) the Worker copies the database into a second one, `budmintan-backup` (`worker/backup.ts`, cron in `wrangler.jsonc`). It keeps 30 days, and the first copy of each month for 12 months. Staging does the same into `budmintan-staging-backup`.
+Every night from 03:17 (Bangkok) the Worker copies the database into a second one, `budmintan-backup` (`worker/backup.ts`, cron in `wrangler.jsonc`). It runs once a minute until 03:59 and copies a little each time, because Workers Free allows 10 ms of CPU a run; a copy counts only when it is complete. That is room for about 5 MB; when `list` shows a copy near that size, start the cron earlier. It keeps 30 days, and the first copy of each month for 12 months. Staging does the same into `budmintan-staging-backup`.
 
 **In a copy:** members, ratings, nights, matches, pair rules, clubs, admins' emails, error log.
 **Never in a copy:** passwords, sign-ins, password links, invitations, live-view links. After a restore every admin needs a new password link.

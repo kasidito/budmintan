@@ -8,7 +8,14 @@ import source from '../../worker/backup-tables.json' with { type: 'json' };
 let copy;
 before(start); after(stop);
 beforeEach(async () => { await reset(); const w = server.getWorker(); await w.applyD1Migrations('BACKUP'); copy = (await w.getEnv()).BACKUP; });
-const run = async (at = '2026-12-25T20:17:00Z') => (await server.getWorker().scheduled({ cron: '17 20 * * *', scheduledTime: new Date(at) })).outcome;
+const once = async (at) => (await server.getWorker().scheduled({ cron: '17-59 20 * * *', scheduledTime: new Date(at) })).outcome;
+/* a whole night of runs, one a minute; how many it took */
+async function run(at = '2026-12-25T20:17:00Z') {
+  const day = new Date(Date.parse(at) + 7 * 3600e3).toISOString().slice(0, 10);
+  for (let i = 0; i < 43; i++) { assert.equal(await once(new Date(Date.parse(at) + i * 60e3)), 'ok'); if ((await days()).includes(day)) return i + 1; }
+  throw new Error('not complete after 43 runs');
+}
+const addMembers = (n) => sql(`insert into players (club_id, name, name_key) with recursive n(i) as (select 1 union all select i + 1 from n where i < ${n}) select 1, 'p' || i, 'p' || i from n`).run();
 const copies = async (day) => (await copy.prepare('select * from copies where day = ? order by tbl, part').bind(day).all()).results;
 const days = async () => (await copy.prepare('select day from days order by day').all()).results.map(r => r.day);
 const tables = Object.keys(source.kept);
@@ -35,7 +42,7 @@ test('a copy rebuilds the database value for value', async () => {
   await aNight();
   const was = await everything();
   for (const t of tables) assert.ok(was[t].length, t + ' has a row to test with');
-  assert.equal(await run(), 'ok');
+  await run();
   assert.deepEqual(await days(), ['2026-12-26']);                       // 20:17 UTC is the next morning in Bangkok
   const text = tool.toSql(await copies('2026-12-26'));
   await reset();
@@ -50,16 +57,32 @@ test('passwords, sign-ins and links are not in a copy', async () => {
   assert.ok(u.pw_hash); for (const s of [u.pw_salt, u.pw_hash, 'secret-share-token-1', 'pw_hash']) assert.ok(!text.includes(s));
 });
 test('a big table is copied in parts and nothing is lost between them', async () => {
-  await sql("insert into players (club_id, name, name_key) with recursive n(i) as (select 1 union all select i + 1 from n where i < 2300) select 1, 'p' || i, 'p' || i from n").run();
-  await run();
+  await addMembers(2300);
+  assert.ok(await run() > 2);
   const parts = (await copies('2026-12-26')).filter(r => r.tbl === 'players');
   assert.ok(parts.length > 1);
   assert.equal(new Set(parts.flatMap(p => JSON.parse(p.data))).size, 2308);
 });
-test('running twice on one day keeps one copy, the newer', async () => {
-  await run(); await sql("update clubs set name = 'ใหม่' where id = 1").run(); await run('2026-12-25T21:00:00Z');
-  assert.deepEqual(await days(), ['2026-12-26']);
-  assert.match((await copies('2026-12-26')).find(r => r.tbl === 'clubs').data, /ใหม่/);
+test('a small club is done in one run, and the runs after it change nothing', async () => {
+  assert.equal(await run(), 1);
+  const was = await copies('2026-12-26'); await addMembers(5); assert.equal(await once('2026-12-25T20:18:00Z'), 'ok');
+  assert.deepEqual(await copies('2026-12-26'), was); assert.deepEqual(await days(), ['2026-12-26']);
+});
+test('a half-made copy is not listed; a change to the data begins it again', async () => {
+  await addMembers(1500);
+  await once('2026-12-25T20:17:00Z'); await once('2026-12-25T20:18:00Z');
+  assert.deepEqual(await days(), []); assert.ok((await copies('2026-12-26')).length);
+  await sql("update players set name = 'เปลี่ยนแล้ว', updated_at = '2099-01-01T00:00:00.000Z' where id = 1").run();
+  await run('2026-12-25T20:19:00Z');
+  const text = (await copies('2026-12-26')).filter(r => r.tbl === 'players').map(r => r.data).join('');
+  assert.match(text, /เปลี่ยนแล้ว/); assert.equal((await copies('2026-12-26')).reduce((s, r) => s + r.row_count, 0), (await copy.prepare('select row_count from days').first()).row_count);
+});
+test('a run that fails half way is made good by the next one', async () => {
+  await addMembers(1500); await once('2026-12-25T20:17:00Z');
+  await copy.prepare('alter table copies rename to gone').run(); assert.notEqual(await once('2026-12-25T20:18:00Z'), 'ok');
+  await copy.prepare('alter table gone rename to copies').run(); await run('2026-12-25T20:19:00Z');
+  const parts = (await copies('2026-12-26')).filter(r => r.tbl === 'players');
+  assert.equal(new Set(parts.flatMap(p => JSON.parse(p.data))).size, 1508);
 });
 test('keeps 30 days and the first copy of each of the last 12 months', async () => {
   for (let i = 430; i >= 1; i--) {
@@ -75,6 +98,6 @@ test('keeps 30 days and the first copy of each of the last 12 months', async () 
 test('a copy that fails leaves the older ones alone and says so', async () => {
   await run('2026-12-24T20:17:00Z');
   await sql('drop table client_logs').run();
-  assert.notEqual(await run(), 'ok');
+  assert.notEqual(await once('2026-12-25T20:17:00Z'), 'ok');
   assert.deepEqual(await days(), ['2026-12-25']);
 });

@@ -114,7 +114,7 @@ export default {
     const t0 = Date.now();
     try {
       const made = await backup(env, new Date(event.scheduledTime));
-      console.log(JSON.stringify({ job: 'backup', ms: Date.now() - t0, ...made }));
+      if (made.parts || !made.done) console.log(JSON.stringify({ job: 'backup', ms: Date.now() - t0, ...made }));     // quiet once the day is complete
     } catch (e) {
       console.error(JSON.stringify({ job: 'backup', ms: Date.now() - t0, error: e instanceof Error ? e.message.slice(0, 300) : 'unknown' }));
       throw e;                          // so that Cloudflare lists the run as failed

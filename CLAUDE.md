@@ -103,7 +103,7 @@ Context for anyone changing this repo. Read it before editing. Keep it current w
 - Secret tokens go in the request body, never in a URL: Cloudflare adds the request's URL to every log line.
 - Lists of past nights (`days`, `nights`) give at most 10 nights a page, with `next` to pass as `after`: Workers Free allows 10 ms of CPU per request.
 - Staging: `budmintan-staging.budmintan.workers.dev`, test data only, in the Cloudflare account named Budmintan. Never put test data in production. Restore a database: `npx wrangler d1 time-travel restore DB --bookmark <b>` (7 days back; rehearsed on staging 25 Dec 2026, 3 seconds).
-- **Daily copy** (owner's choice, 25 Dec 2026): a cron at 03:17 Bangkok copies the database into `budmintan-backup` (`worker/backup.ts`); 30 days and 12 months are kept. A new table must be named in `worker/backup-tables.json`, as kept or left out; a test fails until it is. Only `backup.ts` may use the `BACKUP` binding. Checking and restoring: `docs/BACKUP.md`.
+- **Daily copy** (owner's choice, 25 Dec 2026): a cron from 03:17 to 03:59 Bangkok copies the database into `budmintan-backup` (`worker/backup.ts`), a few parts each minute to stay under 10 ms of CPU; 30 days and 12 months are kept. A new table must be named in `worker/backup-tables.json`, as kept or left out; a test fails until it is. Only `backup.ts` may use the `BACKUP` binding. Checking and restoring: `docs/BACKUP.md`.
 - In a query on a night's rows write `+club_id = ?`: without the +, SQLite takes the club index and reads every match the club ever played.
 
 ## Commands

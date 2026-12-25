@@ -6,9 +6,9 @@ Context for anyone changing this repo. Read it before editing. Keep it current w
 
 - **Admin only.** One admin runs the night on an iPad or phone. Players never log in. Don't add player accounts, sign-up, or public pages unless asked. The one public page is `live.html` (owner asked, 22 Oct 2026): a read-only view of tonight opened by a per-night secret link/QR, showing first names, birds, courts, next four and the queue, never MMR or history.
 - **Clubs (ก๊วน).** Every player and night belongs to a club; admins are per club (`club_admins`). An admin can create another club from Settings and becomes its admin, then adds that club's admins. No self sign-up (owner's choice, Oct 2026).
-- **Supabase is the system of record.** The Google Sheet report was removed (owner's call, 21 Oct 2026); results leave the app as a LINE summary text.
+- **Supabase is the system of record** until Phase 1 of `docs/MIGRATION.md` moves it to Cloudflare D1 (owner's call, 25 Dec 2026). The project is paused on purpose to free a slot: **never delete it**, it holds all the history. The keep-awake job was removed the same day. The Google Sheet report was removed (owner's call, 21 Oct 2026); results leave the app as a LINE summary text.
 - **Hosting:** static files on GitHub Pages at https://kasidito.github.io/budmintan/ (repo `kasidito/budmintan`, renamed from `badminton-matchmaker` on 21 Oct 2026). No build step, no framework. Keep it plain HTML/CSS/JS with supabase-js loaded from jsDelivr at a pinned version. Run `npm run stamp` before committing any change to `css/` or `js/`: it stamps their links in `index.html` with `?v=<time>` so a phone never runs a new `app.js` against a cached old `algo.js` (that happened on 21 Oct 2026). A unit test checks every link carries the same stamp. Phones may still hold an old `index.html` (Pages caches it for 10 minutes, home-screen apps longer), so `checkUpdate()` in `app.js` fetches `index.html?check=<now>` with `cache: 'no-store'` on start and on every return to the foreground; if its stamp differs from the loaded one it reloads at `?v=<new stamp>` (a URL no cache has), once per stamp, never while an input has focus.
-- **Stack migration** (owner's call, 25 Oct 2026): before any work on hosting, build tooling, TypeScript or Preact, read `docs/MIGRATION.md` and work only on its current phase. The "no build step, no framework" rule above holds until that file marks Phase 2 Done.
+- **Stack migration** (owner's call, 25 Oct 2026): before any work on hosting, the database, sign-in, build tooling, TypeScript or Preact, read `docs/MIGRATION.md` and work only on its current phase. The "no build step, no framework" rule above holds until that file marks Phase 2 Done.
 - **UI language is Thai.** Code, comments and docs are English.
 - **No emojis anywhere in the UI.** Icons are inline SVG symbols in `index.html` (`<use href="#i-name">`).
 - **Never auto-draw.** Saving a result empties the court. A court is only drawn when the admin presses สุ่มลงสนามนี้ / สุ่มลงสนามว่าง / สุ่มสนามนี้ใหม่. Redrawing and swapping never count a match.
@@ -92,13 +92,30 @@ Context for anyone changing this repo. Read it before editing. Keep it current w
 
 ```bash
 npm test          # node --test tests/algo.test.js
-npm run e2e       # Playwright: tests/smoke.js (iPad evening) + tests/flows.js (phone, edge cases, undo, admins, clubs, password, courtside basics) + tests/a11y.js (axe + 44 px) against tests/fake-supabase.js. Playwright is pinned to 1.56.1 to match the browsers in /opt/pw-browsers.
+npm run e2e       # Playwright: tests/smoke.js (iPad evening) + tests/flows.js (phone, edge cases, undo, admins, clubs, password, courtside basics) + tests/a11y.js (axe + 44 px) against tests/fake-supabase.js. Playwright is pinned to 1.56.1; every UI suite opens the browser through tests/browser.js, which uses /opt/pw-browsers/chromium when it exists.
 npm run explore   # seeded random long run with invariant checks (phone/iPad, light/dark)
 npm run test:db   # all migrations in PGlite + per-user permission checks (tests/db/permissions.sql)
 npm run uat       # walks docs/UAT.md and prints PASS / FAIL / MANUAL per line (results kept in docs/UAT-results.md)
 ```
 
 When you change `sync_session`/`close_session`, update `tests/fake-supabase.js` to match, and add a migration file. Never edit an applied migration.
+
+CI (`.github/workflows/ci.yml`) runs all of these, `npm audit` and CodeQL on every pull request. Actions are pinned to a commit SHA.
+
+## Skills
+
+In `.claude/skills/`; sources and local changes in `THIRD_PARTY.md` there. When two disagree: this file, then Superpowers (planning, TDD, debugging, review), then the skills below.
+
+| Job | Skill |
+|---|---|
+| Prove a change works | `verify-budmintan` |
+| Before changing `db.js`, the schema, sync or `S` | `blast-radius` |
+| Sign-in, API, permissions | `security-and-hardening` |
+| CI, logs, going live | `ci-cd-and-automation`, `observability-and-instrumentation`, `shipping-and-launch` |
+| Review or refine a screen | `impeccable` (no visible change during a migration phase) |
+| Module design | `codebase-design` |
+| Writing this file, a skill or agent docs | `writing-for-agents` |
+| Only when the owner types it | `/in-your-own-words`, `/reframe`, `/sharpen`, `/grill-me`, `/improve-codebase-architecture`, `/retro`, `/correct` |
 
 ## Style
 

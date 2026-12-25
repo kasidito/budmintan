@@ -1,8 +1,12 @@
 # Roadmap
 
-Status as of 22 Oct 2026. Owner decides order; update this file when something ships or changes.
+Status as of 25 Dec 2026. Owner decides order; update this file when something ships or changes.
 
-## Now: get to UAT
+## Now: move to Cloudflare
+
+Supabase is paused and the app is moving to a Cloudflare Worker + D1 ([MIGRATION.md](MIGRATION.md), Phase 1). Rows 1 and 8 below are no longer needed: the new sign-in has no email.
+
+## Before the move: get to UAT
 
 | # | Task | Who | Status |
 |---|---|---|---|
@@ -39,7 +43,7 @@ Status as of 22 Oct 2026. Owner decides order; update this file when something s
 |---|---|---|---|
 | 1 | Run 2–3 real nights; check on real devices: screen stays on, home-screen icon, two devices see the same night | – | No (owner task) |
 | 2 | Cost split v1: per-head court + shuttle cost from games played, PromptPay QR in the LINE summary, paid tick | M | Yes: lifts the 20 Oct hold |
-| 3 | Before selling: move hosting off GitHub Pages, Supabase Pro, self sign-up, manual billing, PDPA kit, sample-data onboarding, free-tier watermark | M–L | Yes |
+| 3 | Before selling: Workers Paid, self sign-up, manual billing, PDPA kit, sample-data onboarding, free-tier watermark | M–L | Yes |
 
 ## Later / ideas
 

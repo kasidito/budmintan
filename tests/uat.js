@@ -1,7 +1,7 @@
 /* Walks docs/UAT.md against tests/fake-supabase.js and prints one line per checklist item:
    PASS / FAIL, or MANUAL for the few items that need a real device or the real Supabase.
    Run: node tests/uat.js   (screenshots go to $UAT_SHOTS if set) */
-const { chromium } = require('playwright');
+const { launch } = require('./browser');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -43,7 +43,7 @@ async function signIn(p, email, pw) {
 (async () => {
   await new Promise(r => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await chromium.launch();
+  const browser = await launch();
   const p = await open(browser, base, { width: 1180, height: 820 });
 
   /* 1. Sign in */

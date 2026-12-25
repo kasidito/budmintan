@@ -54,7 +54,7 @@ No build step. The files are served as they are.
 
 ### Supabase
 
-Project `badminton-matchmaker` (Singapore, `vhvlhuimelqsnglhayxs`).
+Project `badminton-matchmaker` (Singapore, `vhvlhuimelqsnglhayxs`). **Paused since December 2026** while the app moves to Cloudflare Workers + D1 (see [docs/MIGRATION.md](docs/MIGRATION.md)); sign-in and saving do not work until it is resumed or the move is done. Do not delete it.
 
 1. Apply the files in `supabase/migrations/` in name order (SQL editor, or `supabase db push`).
 2. Authentication → Users → **Add user** with the admin's email and a password.
@@ -91,7 +91,10 @@ npm run e2e           # both UI runs against the fake Supabase (needs Playwright
                       #   tests/flows.js  phone width, undo, reset, import, late arrival, admins, clubs, non-admin
 npm run explore       # seeded random long run (phone + iPad, light + dark) with invariant checks: node tests/explore.js [seed] [steps]
 npm run test:db       # replays every migration in PGlite and checks what each kind of user can read and write
+npm run uat           # walks docs/UAT.md
 ```
+
+GitHub Actions runs all of these on every pull request (`.github/workflows/ci.yml`).
 
 ## Data model
 

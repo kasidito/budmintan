@@ -254,6 +254,8 @@ test('a reset link made by an admin who was then removed is dead', async () => {
   await adm(c, { action: 'remove', id: 'nobody' });
   assert.equal((await (await client(null)).post('/auth/link', { token, key: await keyFor(EMAIL.owner, 'stolen') })).body.error, 'bad_link');
   assert.equal((await c.get('/clubs/1/players')).status, 200);
+  await sql("delete from club_admins where user_id = 'owner'").run();       // still dead when its target runs no club at all
+  assert.equal((await (await client(null)).post('/auth/link-info', { token })).body.error, 'bad_link');
 });
 
 test('live view: the right token, on an open night, and only the trimmed picture', async () => {

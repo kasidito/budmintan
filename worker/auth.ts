@@ -12,8 +12,9 @@ export const INVITE_MS = 7 * 86400_000, RESET_MS = 86400_000;
    since been removed is dead: an invitation needs its maker to run the club still, and a reset needs its maker to run
    every club of that account. */
 export const LIVE_INVITE = 'i.expires_at > ?1 and exists (select 1 from club_admins a where a.club_id = i.club_id and a.user_id = i.invited_by)';
-const LIVE_LINK = `l.expires_at > ?1 and (l.made_by is null or not exists (select 1 from club_admins t where t.user_id = l.user_id
-  and t.club_id not in (select club_id from club_admins where user_id = l.made_by)))`;
+const LIVE_LINK = `l.expires_at > ?1 and (l.made_by is null or (
+  exists (select 1 from club_admins t where t.user_id = l.user_id)
+  and not exists (select 1 from club_admins t where t.user_id = l.user_id and t.club_id not in (select club_id from club_admins where user_id = l.made_by))))`;
 
 export function randomToken(): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

@@ -578,7 +578,10 @@
      the other device got there first (startMerge). */
   function onRemoteNight(row) {
     if (!S || !row || ui.merge || ui.busy || sync.dirty || sync.running) return;
-    if (S.sessionId && (row.status === 'closed' || row.id !== S.sessionId)) { toast('อีกเครื่องจบคืนนี้แล้ว', null); openClub(ui.club); return; }
+    if (S.sessionId && (row.status === 'closed' || row.id !== S.sessionId)) {
+      toast(S.sync.close ? 'จบเกมแล้ว ส่งสรุปไป LINE ได้ที่แท็บสรุป' : 'อีกเครื่องจบคืนนี้แล้ว', null);      // sync.close: our own closing, whose answer was lost
+      openClub(ui.club); return;
+    }
     if (row.status !== 'open' || !row.state || row.state.v !== 4) return;
     if (row.id === S.sessionId && row.rev <= S.sync.rev) return;       // not newer than what we have
     takeNight(row);

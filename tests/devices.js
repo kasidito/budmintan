@@ -147,12 +147,26 @@ async function lostAnswers(browser) {
   check('a save whose answer was lost is recognised as our own: no question, nothing twice', matchesOf(d, open(d)).length === 2 && !(await a.$('.mergebox')));
   let dropClose = 1;
   await a.route('**/close', async r => { if (dropClose-- > 0) { await r.fetch(); await r.abort(); } else await r.continue(); });
+  await a.route('**/sessions/watch**', r => r.abort());       // the admin presses again before the next check notices; the other order is closeAnswerLost
   await a.click('#setBtn');
   await a.click('[data-act=end]'); await a.click('[data-act=end]'); await a.waitForSelector('#toast:has-text("จบเกมไม่สำเร็จ")');
   const mmr = (await app.db()).players.map(p => p.start_mmr);
   await a.click('[data-act=end]'); await a.click('[data-act=end]'); await a.waitForSelector('#toast:has-text("จบเกมแล้ว")');
   d = await app.db();
   check('ending the night twice because the answer was lost counts it once', d.sessions.length === 1 && d.sessions[0].status === 'closed' && JSON.stringify(d.players.map(p => p.start_mmr)) === JSON.stringify(mmr));
+  await done(a);
+}
+async function closeAnswerLost(browser) {
+  const [a, b] = await evening(browser);
+  await b.context().close();
+  await win(a, 0); await saved(a);
+  await a.route('**/close', async r => { await r.fetch(); await r.abort(); });
+  await a.click('#setBtn');
+  await a.click('[data-act=end]'); await a.click('[data-act=end]'); await a.waitForSelector('#toast:has-text("จบเกม")');
+  await wake(a);
+  await a.waitForFunction(() => document.querySelector('#date').textContent.includes('ยังไม่เปิดคืน'), null, { timeout: 12000 });
+  const text = await a.textContent('#toast');
+  check('when the check finds our own closing landed, it says so and does not blame another device', text.includes('จบเกมแล้ว') && !text.includes('อีกเครื่อง'), text);
   await done(a);
 }
 async function openedElsewhere(browser) {
@@ -176,4 +190,4 @@ async function openedElsewhere(browser) {
 }
 
 const part = (...scenes) => async (browser, a, c) => { app = a; check = c; for (const scene of scenes) await scene(browser); };
-run(__filename, [part(offlineWhileOtherSaves, bothTypedTheSame, lostAnswers), part(closedElsewhere, openedElsewhere), part(closedThenDropped, sleptThroughANight)]);
+run(__filename, [part(offlineWhileOtherSaves, bothTypedTheSame, lostAnswers), part(closedElsewhere, openedElsewhere), part(closedThenDropped, sleptThroughANight, closeAnswerLost)]);

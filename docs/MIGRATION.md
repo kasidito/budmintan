@@ -65,7 +65,8 @@ Steps:
 
 1. Repo groundwork: skills, CI, this file, no more keep-awake job.
 2. Worker, D1 schema, API and permission tests, staging. The current app is not affected.
-3. Switch `db.js`, `live.js` and sign-in. `app.js` also has to handle two cases, and the owner sees the screens first:
+   Staging is `budmintan-staging.budmintan.workers.dev` (test data only; `npx wrangler deploy --env staging`). Measured there on 25 Dec 2026, CPU median / p99: sign-in 4.1 / 5.5 ms, sync of a full night 3.6 / 6.0 ms. Lists of past nights took 21 ms for 50 nights, so a page is at most 10: `days` 5.5 / 6.9 ms, `nights` 5.7 / 10.6 ms, `nights?full=1` 6.6 / 8.5 ms (15 requests each, none failed).
+3. Switch `db.js`, `live.js` and sign-in. `db.js` must fetch past nights page by page (`after` = `next`), 10 nights a page. `app.js` also has to handle two cases, and the owner sees the screens first:
    - `CONFLICT`: another device saved first.
    - `P0002` after the night was closed elsewhere. Today `runSync` opens a new night and sends every match again. Reproduced on the current app on 25 Dec 2026: a match saved before the closing was stored in both nights, and the ratings carried by the closing went back to the values from before the night. Only matches that are not in the closed night may be sent, on top of the ratings it carried.
 

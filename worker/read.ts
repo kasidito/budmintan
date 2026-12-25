@@ -41,16 +41,23 @@ async function childRows(ctx: Ctx, ids: number[], full: boolean) {
   return { matches, ...(full ? { session_players: rs[2]!.results.map((r) => ({ ...r, active: r.active === 1 })), rating_adjustments: rs[3]!.results } : {}) };
 }
 
-/* The latest closed nights, newest first. */
+/* Nights in one answer. Measured on Workers Free (10 ms CPU), nights of 24 people and 40 matches:
+   10 nights take about 6 ms (7 with full=1), 25 take 11, 50 take 21. */
+const PAGE = 10;
+
+/* Closed nights, newest first, one page at a time (`after` = the last id seen). */
 export async function days(ctx: Ctx) {
-  const rows = (await ctx.db.prepare("select id, title, played_on, ended_at, state from sessions where club_id = ? and status = 'closed' order by played_on desc, id desc limit ?")
-    .bind(ctx.club, v.queryInt(ctx.url, 'limit', 30, 1, 50)).all()).results;
-  return { sessions: rows.map((r) => ({ ...r, state: parse(r.state) })), ...(await childRows(ctx, rows.map((r) => Number(r.id)), false)) };
+  const limit = v.queryInt(ctx.url, 'limit', PAGE, 1, PAGE), after = v.queryInt(ctx.url, 'after', 0, 0, Number.MAX_SAFE_INTEGER);
+  const rows = (await ctx.db.prepare(`select id, title, played_on, ended_at, state from sessions where club_id = ?1 and status = 'closed'
+      and (?2 = 0 or (played_on, id) < (select played_on, id from sessions where id = ?2 and club_id = ?1)) order by played_on desc, id desc limit ?3`)
+    .bind(ctx.club, after, limit + 1).all()).results;
+  const more = rows.length > limit, page = rows.slice(0, limit);
+  return { sessions: page.map((r) => ({ ...r, state: parse(r.state) })), ...(await childRows(ctx, page.map((r) => Number(r.id)), false)), next: more ? page.at(-1)!.id : null };
 }
 
 /* Every night, oldest first, one page at a time (`after` = the last id seen); full=1 adds what a backup needs. */
 export async function nights(ctx: Ctx) {
-  const limit = v.queryInt(ctx.url, 'limit', 50, 1, 50), full = ctx.url.searchParams.get('full') === '1';
+  const limit = v.queryInt(ctx.url, 'limit', PAGE, 1, PAGE), full = ctx.url.searchParams.get('full') === '1';
   const rows = (await ctx.db.prepare(`select ${full ? '*' : 'id, played_on, status'} from sessions where club_id = ? and id > ? order by id limit ?`)
     .bind(ctx.club, v.queryInt(ctx.url, 'after', 0, 0, Number.MAX_SAFE_INTEGER), limit + 1).all()).results;
   const more = rows.length > limit, page = rows.slice(0, limit);

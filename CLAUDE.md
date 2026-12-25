@@ -99,7 +99,9 @@ The live app does not use it yet: `js/db.js` still talks to Supabase until step 
 - Sign-in: the browser sends PBKDF2 of the password, the Worker stores an HMAC of that with a per-user salt and `AUTH_SECRET` (a Worker secret, never in the repo). Changing `AUTH_SECRET` makes every password invalid.
 - Other admins come in through a single-use link (`club_invites`), never a password someone else chose. An invitation or reset link stops working when the admin who made it loses the right to make it (`LIVE_INVITE`, `LIVE_LINK` in `worker/auth.ts`); keep that check where the link is used.
 - Logs hold the route pattern, status, time and rows written. Never log a name, email, address, token or full URL.
-- Secret tokens go in the request body, never in a URL.
+- Secret tokens go in the request body, never in a URL: Cloudflare adds the request's URL to every log line.
+- Lists of past nights (`days`, `nights`) give at most 10 nights a page, with `next` to pass as `after`: Workers Free allows 10 ms of CPU per request.
+- Staging: `budmintan-staging.budmintan.workers.dev`, test data only, in the Cloudflare account named Budmintan. Deploy with `CLOUDFLARE_ACCOUNT_ID` set and `npx wrangler deploy --env staging`; never deploy the top level, which has no database yet.
 
 ## Commands
 

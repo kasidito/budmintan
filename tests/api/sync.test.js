@@ -161,6 +161,10 @@ test('past nights: days, all nights page by page, export', async () => {
   const d = (await c.get('/clubs/1/days?limit=2')).body;
   assert.deepEqual(d.sessions.map((s) => s.played_on), ['2026-12-03', '2026-12-02']);
   assert.equal(d.matches.length, 4);
+  assert.ok(d.next);
+  const d2 = (await c.get('/clubs/1/days?limit=2&after=' + d.next)).body;
+  assert.deepEqual([d2.sessions.map((s) => s.played_on), d2.matches.length, d2.next], [['2026-12-01'], 2, null]);
+  for (const list of ['days', 'nights']) assert.equal((await c.get(`/clubs/1/${list}?limit=11`)).status, 422, 'a page over 10 nights costs too much CPU');
   const m = d.matches.find((x) => x.seq === 2);
   assert.deepEqual([m.team_a, m.winner, m.score_b, m.match_players.length], [[1, 2], 1, 21, 4]);
   assert.deepEqual(m.match_players[0], { player_id: 1, won: false, rating_before: 1500, rating_after: 1485 });

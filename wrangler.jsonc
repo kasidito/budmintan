@@ -8,7 +8,7 @@
   "workers_dev": true,
   "preview_urls": false,
   // Requests are logged by worker/index.ts, without addresses or tokens. Cloudflare's own per-request log is off
-  // because it stores the full URL and headers.
+  // because it stores headers. It still adds the request's URL to each of our lines: keep secrets out of URLs.
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "invocation_logs": false },

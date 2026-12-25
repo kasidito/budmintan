@@ -1,7 +1,7 @@
 /* UI, local cache and sync. Matching and rating rules live in algo.js; network calls in db.js. */
 (function () {
   'use strict';
-  var A = window.Algo;
+  var A = window.Algo, M = window.Merge;
   var MODE_LABEL = { normal: 'ปกติ', competitive: 'แข่งขัน', social: 'สังสรรค์' };
   var MODE_ORDER = ['normal', 'competitive', 'social'];
   // starting levels are named after the bird rank they start in (owner's choice, 21 Oct 2026)
@@ -11,8 +11,6 @@
   var BIRD_HINT = { chick: 'เพิ่งฟักออกจากไข่', sparrow: 'เริ่มบินได้ ตีโต้เป็นเกม', pigeon: 'บินคล่อง เล่นได้ทุกตำแหน่ง', hawk: 'สายรุก ตบแรง', eagle: 'เจ้าเวหา คุมเกมได้', phoenix: 'ตำนานของก๊วน' };
 
   var S = null;   // the session being run (shape documented in CLAUDE.md)
-  /* this tab, so realtime echoes of our own saves are ignored (sessionStorage: two tabs are two "devices") */
-  var DEV = (function () { try { var d = sessionStorage.getItem('bmm-dev'); if (!d) { d = Math.random().toString(36).slice(2, 10); sessionStorage.setItem('bmm-dev', d); } return d; } catch (e) { return Math.random().toString(36).slice(2, 10); } })();
   var ui = { tab: 'play', sel: null, confirm: null, ct: null, editId: null, toast: null, tt: null, user: null, busy: null, status: 'saved', statusMsg: '', undos: [] };
   var sync = { timer: null, running: false, dirty: false };
 
@@ -51,7 +49,7 @@
   function errMsg(e) { return (e && e.message) ? e.message : String(e); }
 
   /* ---------- error log ----------
-     Unexpected errors and failed saves go to public.client_logs (Supabase only, no outside service) so the owner can
+     Unexpected errors and failed saves go to the client_logs table (no outside service) so the owner can
      read them without screenshots. The last 20 also stay on this device (localStorage bmm-logs) for the report button,
      and ones made offline are sent after the next good save. Player names and emails are cut out before anything is
      kept; the same message is kept at most once per 10 minutes and at most 20 are sent per page load. */
@@ -166,15 +164,15 @@
   }
   function clubKey() { return 'bmm-club-' + (ui.user ? ui.user.id : 'anon'); }
   function savedClub() { try { return JSON.parse(localStorage.getItem(clubKey()) || 'null'); } catch (e) { return null; } }
-  function writeCache() { try { localStorage.setItem(cacheKey(), JSON.stringify({ S: S, dirty: sync.dirty, at: Date.now() })); } catch (e) { } }
+  function writeCache() { if (ui.merge) return; try { localStorage.setItem(cacheKey(), JSON.stringify({ S: S, dirty: sync.dirty, at: Date.now() })); } catch (e) { } }
 
-  /* ---------- sync to Supabase ---------- */
+  /* ---------- sync ---------- */
   function buildPayload() {
     var trail = [];
     A.ratings(S.done, S.players, S.adj, trail);
     var st = A.stats(S.done, S.players), on = {};
     A.liveIds(S).forEach(function (id) { on[id] = 1; });
-    var state = JSON.parse(JSON.stringify(S)); delete state.days;
+    var state = JSON.parse(JSON.stringify(S)); delete state.days; delete state.sync;
     return {
       state: state,
       court_modes: S.courts.map(function (c) { return c.mode; }),
@@ -205,8 +203,8 @@
     clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 1200);
   }
   /* members added while offline carry a temporary negative id; give them real ids before anything else syncs */
-  async function flushPending() {
-    var pend = S.players.filter(function (p) { return p.pending; });
+  async function flushPending(T) {
+    var pend = T.players.filter(function (p) { return p.pending; });
     for (var i = 0; i < pend.length; i++) {
       var p = pend[i], row;
       try { row = await DB.addPlayer(p.name, p.level || 'I'); }
@@ -217,14 +215,14 @@
         if (!row.active) await DB.setPlayerActive(row.id, true);
       }
       var old = p.id;
-      if (S.players.some(function (q) { return q !== p && q.id === row.id; })) S.players = S.players.filter(function (q) { return q !== p; });
-      A.remapId(S, old, row.id);
+      if (T.players.some(function (q) { return q !== p && q.id === row.id; })) T.players = T.players.filter(function (q) { return q !== p; });
+      A.remapId(T, old, row.id);
       p.pending = false;
       ui.newIds = (ui.newIds || []).map(function (x) { return x === old ? row.id : x; });
       if (ui.sel && ui.sel.id === old) ui.sel.id = row.id;
       if (ui.editPlayer === old) ui.editPlayer = row.id;
     }
-    if (pend.length) { writeCache(); render(); }
+    if (pend.length && T === S) { writeCache(); render(); }
   }
   function isOffline(e) { return !navigator.onLine || /fetch|network|load failed|timeout/i.test(errMsg(e)); }
   var tempSeq = 0;
@@ -236,39 +234,61 @@
   function needsSession() {
     return S.done.length > 0 || S.adj.length > 0 || S.live.some(Boolean) || S.players.some(function (p) { return p.active; });
   }
+  /* Returns null, or the night another device already runs: that one has results of its own, see startMerge. */
   async function openOrCreateSession() {
     var ns;
-    try { ns = await DB.createSession(todayTitle(), S.courts.map(function (c) { return c.mode; }), S.flex || 0); }
-    catch (e) {
+    try {
+      if (M.catchUp(S, await DB.loadPlayers())) render();        // a night may have been played and closed elsewhere while this page sat open
+      ns = await DB.createSession(todayTitle(), S.courts.map(function (c) { return c.mode; }), S.flex || 0);
+    } catch (e) {
       if (e.code !== '23505') throw e;            // another device opened tonight first: join it
       ns = await DB.openSession();
       if (!ns) throw e;
+      if (ns.state) return ns;
     }
-    S.sessionId = ns.id; S.title = ns.title;
+    S.sessionId = ns.id; S.title = ns.title; S.sync = M.fresh(ns);
     renderDate();
-    return ns;
+    return null;
+  }
+  /* One save. False when another device got there first and the night had to be taken from it. */
+  async function save() {
+    for (var tries = 0; tries < 3; tries++) {
+      var id = DB.newId(), sent = M.keys(S.done), p = buildPayload(), sid = S.sessionId;
+      p.rev = S.sync.rev; p.save_id = id; p.state.save = id;
+      S.sync.tried = S.sync.tried.concat([id]).slice(-50); writeCache();
+      try {
+        var r = await DB.sync(sid, p);
+        S.sync = { rev: r.rev, tried: [], base: sent };
+        return true;
+      } catch (e) {
+        if (e.code === 'P0002') { await startMerge(S, null); return false; }
+        if (e.code !== 'CONFLICT') throw e;
+        var row = await DB.openSession();
+        if (!row || row.id !== sid) { await startMerge(S, null); return false; }
+        // our own save that landed although its answer was lost, or a night nobody has used yet: carry on from that version
+        if (row.state && S.sync.tried.indexOf(row.state.save) < 0) { await startMerge(S, row); return false; }
+        S.sync.rev = row.rev; if (row.state) S.sync.base = M.keys(row.state.done);
+      }
+    }
+    throw new Error('changed_elsewhere');
   }
   async function runSync() {
-    if (sync.running || !sync.dirty) return;
+    if (sync.running || !sync.dirty || ui.merge) return;
     sync.running = true; sync.dirty = false; setStatus('saving');
     try {
-      await flushPending();
+      await flushPending(S);
       if (!S.sessionId) {
         if (!needsSession()) { writeCache(); setStatus('saved'); return; }
-        await openOrCreateSession();
+        var theirs = await openOrCreateSession();
+        if (theirs) { await startMerge(S, theirs); return; }
       }
-      S.by = DEV; S.at = Date.now();
-      try { await DB.sync(S.sessionId, buildPayload()); }
-      catch (e) {
-        if (e.code !== 'P0002') throw e;           // night was closed on another device: open a new one and retry
-        await openOrCreateSession();
-        await DB.sync(S.sessionId, buildPayload());
-      }
+      if (!await save()) return;
       writeCache(); ui.lastSaved = Date.now();
       pushLive(); sendLogs();
       setStatus(sync.dirty ? 'pending' : 'saved');
     } catch (e) {
       sync.dirty = true; writeCache();
+      if (e.status === 401) { showGate(loginHtml('หมดเวลาเข้าสู่ระบบ เข้าใหม่แล้วระบบจะบันทึกของที่ค้างในเครื่องนี้ให้')); return; }
       if (!isOffline(e)) logError('sync', errMsg(e), e && e.code ? 'code ' + e.code : null);
       setStatus(navigator.onLine ? 'error' : 'offline', errMsg(e));
       clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 10000);
@@ -278,6 +298,7 @@
     }
   }
   async function flushSync() {
+    if (ui.merge) throw new Error('เลือกก่อนว่าจะเก็บผลไหน');
     clearTimeout(sync.timer);
     while (sync.running) await sleep(100);
     if (sync.dirty) await runSync();
@@ -286,6 +307,84 @@
   window.addEventListener('online', function () { if (sync.dirty) runSync(); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && sync.dirty) runSync(); });
   window.addEventListener('beforeunload', function (e) { if (sync.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  /* ---------- another device got there first ----------
+     `local` is this device's night with changes that never landed; `row` is the open night it belongs to, or null when that
+     night has been closed. The other device's version is kept, and results that exist only here are offered to be added. */
+  async function startMerge(local, row) {
+    var theirs = row ? (row.state ? row.state.done : []) : local.sessionId ? (await DB.nightMatches(local.sessionId)).map(M.fromStored) : [];
+    var items = M.onlyHere(local, theirs);
+    var ask = { local: local, row: row, items: items };
+    if (!items.length) return finishMerge(ask, []);
+    if (local === S) { sync.dirty = true; writeCache(); setStatus('pending'); }
+    ui.sel = null; ui.merge = ask; ui.liveOpen = false; ui.link = null; render();
+  }
+  function takeNight(row) {
+    S = Object.assign(row.state, { sessionId: row.id, title: row.title, days: S.days, rules: S.rules, sync: M.fresh(row) });
+    A.normalize(S);
+    ui.sel = null; ui.undos = [];
+  }
+  async function finishMerge(ask, chosen) {
+    if (ask.row) { var rows = await DB.loadPlayers(); takeNight(ask.row); }
+    else {
+      await openClub(ui.club, true);
+      if (!S || S.sessionId === ask.local.sessionId) return;          // could not load: the results stay on this device and are asked about again
+    }
+    ui.merge = null; sync.dirty = false;
+    var have = byId();
+    if (!rows && chosen.length) rows = await DB.loadPlayers();
+    (rows || []).forEach(function (r) {        // members added on this device, or removed since but in one of these matches
+      var needed = r.active || chosen.some(function (m) { return m.t[0].concat(m.t[1]).indexOf(r.id) >= 0; });
+      if (needed && !have[r.id]) S.players.push(fromRow(r, false, 0));
+    });
+    if (chosen.length) {
+      have = byId();
+      M.add(S, chosen.filter(function (m) { return m.t[0].concat(m.t[1]).every(function (id) { return have[id]; }); }));
+      toast('เพิ่ม ' + chosen.length + ' แมตช์แล้ว คิด MMR ใหม่ให้แล้ว', null);
+      changed();
+    } else {
+      writeCache(); setStatus('saved');
+      toast(ask.row ? 'อีกเครื่องบันทึกไปก่อน ใช้ข้อมูลล่าสุดแล้ว ถ้าเพิ่งกดอะไรไป ลองกดอีกครั้ง' : 'อีกเครื่องจบคืนนี้แล้ว', null);
+    }
+    render();
+  }
+  async function answerMerge(keep) {
+    var ask = ui.merge, chosen = keep ? ask.items.filter(function (x) { return x.on; }).map(function (x) { return x.m; }) : [];
+    ui.busy = 'กำลังบันทึก…'; render();
+    try {
+      if (ask.row) {                                       // the other device may have saved again since we asked
+        var now = await DB.openSession();
+        if (!now || now.id !== ask.row.id || !now.state) { ui.merge = null; await startMerge(ask.local, null); ui.busy = null; render(); return; }
+        ask.row = now;
+        var still = M.onlyHere(ask.local, now.state.done).map(function (x) { return M.key(x.m); });
+        chosen = chosen.filter(function (m) { return still.indexOf(M.key(m)) >= 0; });
+      }
+      await finishMerge(ask, chosen);
+    } catch (e) { toast('ยังทำไม่ได้: ' + errMsg(e) + ' ข้อมูลยังอยู่ในเครื่องนี้ ลองอีกครั้ง', null); }
+    ui.busy = null; render();
+  }
+  function mergeModal() {
+    var g = ui.merge, names = {}, n = g.items.filter(function (x) { return x.on; }).length;
+    g.local.players.forEach(function (p) { names[p.id] = p.name; });
+    var side = function (t) { return t.map(function (id) { return esc(names[id] || '-'); }).join(' + '); };
+    var list = g.items.map(function (x, i) {
+      var m = x.m, d = m.end || m.at ? new Date(m.end || m.at) : null;
+      var sub = ['สนาม ' + ((m.court || 0) + 1)];
+      if (d) sub.push(('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2));
+      if (A.validScore(m.sc)) sub.push(m.w ? m.sc[1] + '-' + m.sc[0] : m.sc[0] + '-' + m.sc[1]);
+      return '<label class="mitem"><input type="checkbox" data-act="merge-on" data-i="' + i + '"' + (x.on ? ' checked' : '') + '><span><b>' + side(m.t[m.w]) + ' ชนะ ' + side(m.t[1 - m.w]) + '</b>' +
+        '<span class="muted small">' + sub.join(' · ') + '</span>' + (x.twin ? '<span class="small twin">อีกเครื่องมีผลของ 4 คนนี้ในเวลาใกล้กันแล้ว</span>' : '') + '</span></label>';
+    }).join('');
+    var h = g.row
+      ? '<h2 id="mgTitle">อีกเครื่องบันทึกไปก่อน</h2><p>จะใช้ข้อมูลล่าสุดจากอีกเครื่อง แล้วเพิ่มผลที่ยังอยู่แค่ในเครื่องนี้ต่อท้าย</p><div>' + list + '</div>' +
+        '<button class="btn primary" data-act="merge-ok">' + (n ? 'ใช้ข้อมูลล่าสุดและเพิ่ม ' + n + ' แมตช์' : 'ใช้ข้อมูลล่าสุด ไม่เพิ่มแมตช์') + '</button>' +
+        '<p class="muted small">คนที่กำลังเล่นและคิว จะเป็นไปตามอีกเครื่อง MMR คิดใหม่ให้เอง</p>'
+      : '<h2 id="mgTitle">คืนนี้จบไปแล้วจากอีกเครื่อง</h2><p>เครื่องนี้มี ' + g.items.length + ' แมตช์ที่ไม่ได้อยู่ในคืนที่จบไป</p><div>' + list + '</div>' +
+        '<button class="btn primary" data-act="merge-ok"' + (n ? '' : ' disabled') + '>' + (S.sessionId && S.sessionId !== g.local.sessionId ? 'เพิ่ม ' + n + ' แมตช์ในคืนที่เปิดอยู่' : 'เปิดคืนใหม่ด้วย ' + n + ' แมตช์นี้') + '</button>' +
+        '<button class="btn" data-act="merge-drop">' + (ui.confirm === 'drop' ? 'กดอีกครั้งเพื่อทิ้ง' : 'ไม่เก็บแมตช์นี้') + '</button>' +
+        '<p class="muted small">แมตช์ที่บันทึกไปแล้วจะไม่ถูกนับซ้ำ และ MMR คิดต่อจากตอนจบคืน</p>';
+    return '<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mgTitle"><div class="modalbox livebox mergebox">' + h + '</div></div>';
+  }
 
   /* ---------- boot ---------- */
   function showGate(html) { $('app').hidden = true; $('dock').hidden = true; var g = $('gate'); g.hidden = false; g.innerHTML = '<div class="gate-card">' + html + '</div>'; }
@@ -298,31 +397,56 @@
       '<button class="btn primary" type="submit">เข้าสู่ระบบ</button>' +
       '<button class="btn" type="button" data-act="forgot">ลืมรหัสผ่าน</button></form>';
   }
-  function forgotHtml(err, ok) {
-    return '<span class="logo">' + ic('shuttle') + '</span><h1>ลืมรหัสผ่าน</h1>' +
-      (ok ? '<p>' + esc(ok) + '</p>' :
-        '<p class="muted">ใส่อีเมลผู้ดูแล ระบบจะส่งลิงก์สำหรับตั้งรหัสผ่านใหม่ไปให้</p>' +
-        '<form id="forgotForm" class="add" autocomplete="on"><label>อีเมล<input class="field" id="femail" type="email" autocomplete="username" required></label>' +
-        (err ? '<p class="err">' + esc(err) + '</p>' : '') +
-        '<button class="btn primary" type="submit">ส่งลิงก์</button></form>') +
+  var LOGO = function () { return '<span class="logo">' + ic('shuttle') + '</span>'; };
+  function pwField(id, label, kind) { return '<label>' + label + '<input class="field" id="' + id + '" type="password"' + (kind === 'new' ? ' minlength="8"' : '') + ' autocomplete="' + kind + '-password" required></label>'; }
+  function account(email) { return '<p class="acct">บัญชี <b>' + esc(email) + '</b></p><input type="hidden" autocomplete="username" value="' + esc(email) + '">'; }
+  function errP(err) { return err ? '<p class="err" role="alert">' + esc(err) + '</p>' : ''; }
+  function forgotHtml() {
+    return LOGO() + '<h1>ลืมรหัสผ่าน</h1><p>ให้ผู้ดูแลคนอื่นในก๊วนส่งลิงก์ตั้งรหัสใหม่ให้ทาง LINE</p>' +
+      '<p class="muted">เขากดที่ ตั้งค่า > ผู้ดูแลก๊วน > ส่งลิงก์ตั้งรหัส ลิงก์ใช้ได้ 24 ชั่วโมง และใช้ได้ครั้งเดียว</p>' +
       '<button class="btn" type="button" data-act="tologin">กลับไปหน้าเข้าสู่ระบบ</button>';
   }
+  /* single-use links: #password=<token> sets a password, #invite=<token> makes someone an admin of a club */
+  var link = null;
   function recoverHtml(err) {
-    return '<span class="logo">' + ic('shuttle') + '</span><h1>ตั้งรหัสผ่านใหม่</h1>' +
-      '<form id="recoverForm" class="add" autocomplete="off">' +
-      '<label>รหัสผ่านใหม่<input class="field" id="rpw" type="password" minlength="8" autocomplete="new-password" required></label>' +
-      '<label>ยืนยันรหัสผ่านใหม่<input class="field" id="rpw2" type="password" minlength="8" autocomplete="new-password" required></label>' +
-      (err ? '<p class="err">' + esc(err) + '</p>' : '') +
-      '<button class="btn primary" type="submit">บันทึกรหัสผ่าน</button></form>';
+    return LOGO() + '<h1>ตั้งรหัสผ่านใหม่</h1><form id="recoverForm" class="add">' + account(link.email) +
+      pwField('rpw', 'รหัสผ่านใหม่ อย่างน้อย 8 ตัว', 'new') + pwField('rpw2', 'ยืนยันรหัสผ่านใหม่', 'new') + errP(err) +
+      '<button class="btn primary" type="submit">บันทึกและเข้าสู่ระบบ</button></form><p class="muted small">เครื่องอื่นที่ใช้บัญชีนี้จะต้องเข้าสู่ระบบใหม่</p>';
   }
+  function inviteHtml(err) {
+    var h = LOGO() + '<h1>คำเชิญเป็นผู้ดูแล</h1><p class="acct">ก๊วน <b>' + esc(link.club) + '</b></p><form id="inviteForm" class="add">' + account(link.email);
+    if (link.here) return h + errP(err) + '<button class="btn primary" type="submit">เข้าก๊วน</button></form>';
+    if (link.account) return h + '<p class="muted">อีเมลนี้มีบัญชีอยู่แล้ว ใส่รหัสผ่านเดิมเพื่อรับคำเชิญ</p>' + pwField('ipw', 'รหัสผ่าน', 'current') + errP(err) +
+      '<button class="btn primary" type="submit">เข้าสู่ระบบและเข้าก๊วน</button><button class="btn" type="button" data-act="forgot">ลืมรหัสผ่าน</button></form>' +
+      '<p class="muted small">ถ้าไม่เคยตั้งรหัสให้อีเมลนี้ บอกคนที่เชิญให้ใช้อีเมลอื่น</p>';
+    return h + pwField('ipw', 'ตั้งรหัสผ่าน อย่างน้อย 8 ตัว', 'new') + pwField('ipw2', 'ยืนยันรหัสผ่าน', 'new') + errP(err) +
+      '<button class="btn primary" type="submit">ตั้งรหัสและเข้าก๊วน</button></form>';
+  }
+  function linkErr(e) {
+    var m = errMsg(e);
+    return m === 'bad_link' ? 'ลิงก์นี้หมดอายุหรือใช้ไปแล้ว ขอลิงก์ใหม่จากผู้ดูแลก๊วน' : signInErr(e);
+  }
+  function signInErr(e) { return e && e.status === 429 ? 'ลองหลายครั้งเกินไป รอ 15 นาทีแล้วลองใหม่' : errMsg(e); }
+  function badPair(a, b) { return a.length < 8 ? 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร' : a !== b ? 'รหัสผ่านสองช่องไม่ตรงกัน' : null; }
+  function linkDone() { link = null; try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
+  async function openLink(kind, token, user) {
+    try {
+      link = await (kind === 'invite' ? DB.inviteInfo(token) : DB.linkInfo(token));
+      link.token = token; link.kind = kind; link.here = !!(kind === 'invite' && link.account && user && user.email === link.email);
+      showGate(kind === 'invite' ? inviteHtml() : recoverHtml());
+    } catch (e) {
+      if (errMsg(e) !== 'bad_link') { showGate('<h1>เปิดลิงก์ไม่ได้</h1><p class="muted">' + esc(linkErr(e)) + '</p><button class="btn primary" data-act="reload">ลองใหม่</button>'); return; }
+      linkDone();
+      if (user) { await startFor(user); toast(linkErr(e), null); } else showGate(loginHtml(linkErr(e)));
+    }
+  }
+  function linkIn(hash) { return /^#(password|invite)=([\w-]{43})$/.exec(hash); }
+  window.addEventListener('hashchange', function () { if (linkIn(location.hash)) location.reload(); });
   async function boot() {
-    var recovering = /type=recovery/.test(location.hash);   // arrived from a reset-password email
     showGate('<p>กำลังโหลด…</p>');
-    try { DB.init(); } catch (e) { showGate('<h1>โหลดระบบไม่ได้</h1><p class="muted">ตรวจอินเทอร์เน็ตแล้วรีเฟรชหน้านี้</p>'); return; }
-    var user = null;
+    var user = null, l = linkIn(location.hash);
     try { user = await DB.getUser(); } catch (e) { }
-    if (recovering && user) { showGate(recoverHtml()); return; }
-    if (recovering && !user) { showGate(loginHtml('ลิงก์ตั้งรหัสผ่านหมดอายุหรือใช้ไปแล้ว ขอลิงก์ใหม่ได้ที่ปุ่ม ลืมรหัสผ่าน')); return; }
+    if (l) { await openLink(l[1], l[2], user); return; }
     if (!user) { showGate(loginHtml()); return; }
     await startFor(user);
   }
@@ -351,6 +475,7 @@
       st = { v: 4, players: [], courts: modes.map(function (m) { return { mode: m }; }), live: [], done: [], adj: [],
         flex: session ? session.flex : (cache ? (cache.S.flex || 0) : 4) };
     }
+    st.sync = (st === (cache && cache.S) && st.sync) || M.fresh(session);
     st.sessionId = sid;
     st.title = session ? session.title : null;
     var have = {}; st.players.forEach(function (p) { have[p.id] = p; });
@@ -412,11 +537,11 @@
     toast('สลับไปก๊วน ' + c.name + ' แล้ว', null); render();
   }
   /* load one club's members, open night and history; everything after this is scoped to it */
-  async function openClub(club) {
+  async function openClub(club, settled) {      // settled: unsaved results in the cache have just been dealt with
     ui.club = { id: club.id, name: club.name };
     DB.setClub(club.id);
     try { localStorage.setItem(clubKey(), JSON.stringify(ui.club)); } catch (e) { }
-    S = null; ui.undos = []; ui.admins = null; ui.newIds = []; ui.nameAsk = []; ui.allStats = null; ui.statId = null; ui.month = null; ui.h2h = null; closeCard(); ui.liveOpen = false; ui.shareFallback = null; ui.det = {}; ui.sel = null; ui.editPlayer = null; ui.resetId = null; ui.restPick = false;
+    S = null; ui.undos = []; ui.admins = null; ui.newIds = []; ui.nameAsk = []; ui.allStats = null; ui.statId = null; ui.month = null; ui.h2h = null; closeCard(); ui.liveOpen = false; ui.shareFallback = null; ui.det = {}; ui.sel = null; ui.editPlayer = null; ui.restPick = false;
     sync.dirty = false;
     var cache = readCache();
     try {
@@ -426,11 +551,15 @@
       if (session && session.played_on !== todayISO() && !sessionUsed(session)) {
         try { session = await DB.retitleSession(session.id, todayTitle(), todayISO()); } catch (e) { }
       }
-      S = buildState(session, res[0], cache);
+      var here = cache && cache.dirty && cache.S.sessionId === (session ? session.id : null);
+      // unsaved changes to a night another device has closed, or opened, meanwhile: keep them and let the next save ask (startMerge)
+      var stray = !settled && cache && cache.dirty && !here;
+      S = stray ? cache.S : buildState(session, res[0], cache);
+      if (!S.sync) S.sync = M.fresh(null);
       S.days = res[2];
-      applyIdle();
+      if (!stray) applyIdle();
       if (res[3]) S.rules = res[3]; else S.rules = S.rules || [];
-      sync.dirty = !!(cache && cache.dirty && cache.S.sessionId === (session ? session.id : null));
+      sync.dirty = !!(here || stray);
     } catch (e) {
       if (!cache) { showGate('<h1>โหลดข้อมูลไม่ได้</h1><p class="muted">' + esc(errMsg(e)) + '</p><button class="btn primary" data-act="reload">ลองใหม่</button>'); return; }
       S = cache.S; sync.dirty = !!cache.dirty;
@@ -441,26 +570,18 @@
     render();
     if (sync.dirty) { setStatus('pending'); sync.timer = setTimeout(runSync, 500); } else setStatus('saved');
     if (ui.unwatch) ui.unwatch();
-    ui.unwatch = DB.watchNights(onRemoteNight);
+    ui.unwatch = DB.watchNights(onRemoteNight, function () { return { id: S && S.sessionId, rev: S && S.sync.rev }; });
   }
 
   /* ---------- realtime: another admin device changed tonight ----------
-     Last save wins: the newer state replaces ours unless we have changes not saved yet (then ours goes up next and
-     the other device follows us). Our own saves come back too; S.by tells them apart. */
+     The newer version replaces ours unless we have changes not saved yet: those go up next, and the server tells us if
+     the other device got there first (startMerge). */
   function onRemoteNight(row) {
-    if (!S || !row || (row.state && row.state.by === DEV)) return;
-    if (row.status === 'closed') {
-      if (row.id === S.sessionId && !sync.dirty) { toast('อีกเครื่องจบคืนนี้แล้ว', null); openClub(ui.club); }
-      return;
-    }
+    if (!S || !row || ui.merge || ui.busy || sync.dirty || sync.running) return;
+    if (S.sessionId && (row.status === 'closed' || row.id !== S.sessionId)) { toast('อีกเครื่องจบคืนนี้แล้ว', null); openClub(ui.club); return; }
     if (row.status !== 'open' || !row.state || row.state.v !== 4) return;
-    if (sync.dirty || sync.running) return;
-    if (S.sessionId && row.id !== S.sessionId) return;
-    if (S.at && row.state.at && row.state.at <= S.at) return;       // older than what we have
-    var keep = { days: S.days, rules: S.rules };
-    S = row.state; S.sessionId = row.id; S.title = row.title; S.days = keep.days; S.rules = keep.rules;
-    A.normalize(S);
-    ui.sel = null; ui.undos = [];
+    if (row.id === S.sessionId && row.rev <= S.sync.rev) return;       // not newer than what we have
+    takeNight(row);
     writeCache(); renderDate(); render();
     setStatus('saved');
   }
@@ -481,7 +602,7 @@
     if (!S || !S.sessionId || !S.share) return;
     DB.setLive(S.sessionId, S.share, liveView()).catch(function () { });
   }
-  function liveUrl() { return location.origin + location.pathname.replace(/index\.html$/, '').replace(/[^/]*$/, '') + 'live.html#' + S.share; }
+  function liveUrl() { return siteUrl() + 'live.html#' + S.share; }
   function newToken() {
     var a = new Uint8Array(16); try { crypto.getRandomValues(a); } catch (e) { for (var i = 0; i < 16; i++) a[i] = Math.random() * 256; }
     return Array.prototype.map.call(a, function (x) { return 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]; }).join('');
@@ -492,7 +613,7 @@
     if (qrLib) return qrLib;
     qrLib = new Promise(function (ok, bad) {
       var sc = document.createElement('script');
-      sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+      sc.src = 'js/qrcode.js?v=1.4.4';          // qrcode-generator 1.4.4 (MIT), unchanged
       sc.onload = ok; sc.onerror = function () { qrLib = null; bad(new Error('โหลดตัวสร้าง QR ไม่ได้')); };
       document.head.appendChild(sc);
     });
@@ -544,18 +665,18 @@
     render();
   }
 
-  /* ---------- other admins (edge function manage-admins) ---------- */
+  /* ---------- other admins (invited by link: nobody sets a password for someone else) ---------- */
   var ADMIN_ERR = {
-    bad_email: 'อีเมลไม่ถูกต้อง', short_password: 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร', cannot_remove_self: 'ถอดสิทธิ์ตัวเองไม่ได้',
+    bad_email: 'อีเมลไม่ถูกต้อง', already_admin: 'คนนี้เป็นผู้ดูแลอยู่แล้ว', cannot_remove_self: 'ถอดสิทธิ์ตัวเองไม่ได้',
     last_admin: 'ต้องมีผู้ดูแลอย่างน้อย 1 คน', not_admin: 'บัญชีนี้ไม่ใช่ผู้ดูแล', not_signed_in: 'ต้องเข้าสู่ระบบใหม่',
     use_change_password: 'รหัสของตัวเองให้เปลี่ยนที่หัวข้อบัญชี', not_admin_target: 'คนนี้ไม่ใช่ผู้ดูแลแล้ว',
-    other_club_admin: 'คนนี้ดูแลก๊วนอื่นที่คุณไม่ได้ดูแลด้วย ตั้งรหัสให้ไม่ได้', no_club: 'ยังไม่ได้เลือกก๊วน'
+    other_club_admin: 'คนนี้ดูแลก๊วนอื่นที่คุณไม่ได้ดูแลด้วย ส่งลิงก์ให้ไม่ได้'
   };
   function adminErr(e) { var m = errMsg(e); return ADMIN_ERR[m] || m; }
   async function loadAdmins() {
     if (ui.adminsLoading) return;
     ui.adminsLoading = true;
-    try { ui.admins = { list: (await DB.admins({ action: 'list' })).admins }; }
+    try { var r = await DB.admins({ action: 'list' }); ui.admins = { list: r.admins, invites: r.invites }; }
     catch (e) { ui.admins = { error: adminErr(e) }; }
     ui.adminsLoading = false;
     if (ui.tab === 'set') render();
@@ -565,11 +686,25 @@
     var ok = false;
     try {
       var r = await DB.admins(body);
-      ui.admins = { list: r.admins }; ok = true;
-      toast(okMsg || (r.created ? 'เพิ่ม ' + body.email + ' แล้ว แจ้งอีเมลและรหัสผ่านให้เขาเข้าสู่ระบบ' : 'เพิ่ม ' + body.email + ' เป็นผู้ดูแลแล้ว ใช้รหัสผ่านเดิมของบัญชีนั้น'), null);
+      ui.admins = { list: r.admins, invites: r.invites }; ok = true;
+      if (r.token) {
+        var add = body.action === 'add', to = add ? body.email.toLowerCase() : (r.admins.filter(function (a) { return a.id === body.id; })[0] || {}).email;
+        ui.link = {
+          title: add ? 'ลิงก์เชิญพร้อมส่ง' : 'ลิงก์ตั้งรหัสพร้อมส่ง', url: siteUrl() + '#' + (add ? 'invite=' : 'password=') + r.token,
+          text: add ? 'สำหรับ ' + to + ' เข้าเป็นผู้ดูแล ' + ui.club.name : 'สำหรับ ' + to + ' ตั้งรหัสผ่านใหม่',
+          note: 'ใช้ได้ ' + (add ? '7 วัน' : '24 ชั่วโมง') + ' และใช้ได้ครั้งเดียว ปิดหน้านี้แล้วจะดูลิงก์เดิมไม่ได้ ต้องสร้างใหม่'
+        };
+      } else toast(okMsg, null);
     } catch (e) { toast(adminErr(e), null); }
     ui.busy = null; render();
     return ok;
+  }
+  function siteUrl() { return location.origin + location.pathname.replace(/[^/]*$/, ''); }
+  function linkModal() {
+    var l = ui.link;
+    return '<div class="modal" role="dialog" aria-modal="true" aria-labelledby="lkTitle"><div class="modalbox livebox"><h2 id="lkTitle">' + l.title + '</h2><p class="muted small">' + esc(l.text) + '</p>' +
+      '<p class="livelink small">' + esc(l.url) + '</p><div class="acts"><button class="btn primary" data-act="link-share">' + ic('share') + 'ส่งลิงก์</button>' +
+      '<button class="btn" data-act="link-close">' + ic('x') + 'ปิด</button></div><p class="muted small">' + l.note + '</p></div></div>';
   }
   function adminsBody() {
     var h = '';
@@ -580,16 +715,20 @@
       ui.admins.list.forEach(function (a) {
         var seen = a.last_sign_in_at ? 'เข้าล่าสุด ' + new Date(a.last_sign_in_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) : 'ยังไม่เคยเข้า';
         h += '<div class="arow"><div class="who"><b>' + esc(a.email) + '</b><span>' + (a.me ? 'คุณ · ' : '') + seen + '</span></div>';
-        if (!a.me) h += '<div class="acts"><button class="btn xs" data-act="admin-reset" data-id="' + esc(a.id) + '">ตั้งรหัสใหม่</button>' +
+        if (!a.me) h += '<div class="acts"><button class="btn xs" data-act="admin-reset" data-id="' + esc(a.id) + '">ส่งลิงก์ตั้งรหัส</button>' +
           '<button class="btn xs' + (ui.confirm === 'adm' + a.id ? ' danger' : '') + '" data-act="admin-remove" data-id="' + esc(a.id) + '">' + (ui.confirm === 'adm' + a.id ? 'กดอีกครั้งเพื่อยืนยัน' : 'ถอดสิทธิ์') + '</button></div>';
         h += '</div>';
-        if (ui.resetId === a.id) h += '<form class="mmr-edit" id="adminResetForm" data-id="' + esc(a.id) + '" autocomplete="off"><input class="field" id="admResetPw" type="text" minlength="8" placeholder="รหัสผ่านใหม่ อย่างน้อย 8 ตัว" aria-label="รหัสผ่านใหม่ของ ' + esc(a.email) + '" required><button class="btn primary" type="submit">ตั้ง</button><button class="btn" type="button" data-act="admin-reset-cancel">ยกเลิก</button></form>';
       });
-      h += '</div><form class="add sblock" id="adminAddForm" autocomplete="off"><b class="small">เพิ่มผู้ดูแล</b>' +
+      (ui.admins.invites || []).forEach(function (v) {
+        var k = 'inv' + v.email;
+        h += '<div class="arow"><div class="who"><b>' + esc(v.email) + '</b><span>รอรับคำเชิญ · หมดอายุ ' + new Date(v.expires_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) + '</span></div>' +
+          '<div class="acts"><button class="btn xs" data-act="invite-again" data-email="' + esc(v.email) + '">สร้างลิงก์ใหม่</button>' +
+          '<button class="btn xs' + (ui.confirm === k ? ' danger' : '') + '" data-act="invite-cancel" data-email="' + esc(v.email) + '">' + (ui.confirm === k ? 'กดอีกครั้งเพื่อยืนยัน' : 'ยกเลิกคำเชิญ') + '</button></div></div>';
+      });
+      h += '</div><form class="add sblock" id="adminAddForm" autocomplete="off"><b class="small">เชิญผู้ดูแล</b>' +
         '<input class="field" id="admEmail" type="email" inputmode="email" placeholder="อีเมล" aria-label="อีเมลผู้ดูแลใหม่" required>' +
-        '<input class="field" id="admPw" type="text" minlength="8" placeholder="รหัสผ่านเริ่มต้น อย่างน้อย 8 ตัว" aria-label="รหัสผ่านเริ่มต้น">' +
-        '<button class="btn primary" type="submit">' + ic('plus') + 'เพิ่มผู้ดูแล</button>' +
-        '<p class="muted small">ระบบไม่ส่งอีเมล ให้บอกอีเมลและรหัสนี้กับผู้ดูแลใหม่เอง แล้วให้เขาเปลี่ยนรหัสที่ ตั้งค่า > บัญชี ถ้าอีเมลนี้มีบัญชีอยู่แล้ว ไม่ต้องใส่รหัส</p></form>';
+        '<button class="btn primary" type="submit">' + ic('plus') + 'สร้างลิงก์เชิญ</button>' +
+        '<p class="muted small">ระบบไม่ส่งอีเมล คุณส่งลิงก์ให้เขาเองทาง LINE แล้วเขาตั้งรหัสผ่านเอง</p></form>';
     }
     return h;
   }
@@ -1346,6 +1485,8 @@
     dock.hidden = ui.tab !== 'play';
     dock.innerHTML = dockHtml();
     renderToast(); renderStatus(); renderUndo(); renderDate();
+    var top = ui.merge ? mergeModal() : ui.link ? linkModal() : '', over = $('over');
+    if (over.innerHTML || top) over.innerHTML = top;
     var old = document.querySelector('.busy'); if (old) old.remove();
     if (ui.busy) { var b = document.createElement('div'); b.className = 'busy'; b.innerHTML = '<div>' + esc(ui.busy) + '</div>'; document.body.appendChild(b); }
     if (ui.tab === 'rank' && ui.editId != null) { var mi = $('mmrIn'); if (mi) { mi.focus(); mi.select(); } }
@@ -1464,9 +1605,17 @@
     ui.busy = 'กำลังจบเกมและบันทึก…'; render();
     try {
       await flushSync();
-      await DB.closeSession(S.sessionId, A.carryForward(S));
+      if (!S.sessionId || !S.done.length) { ui.busy = null; render(); return; }      // another device closed it, and the toast says so
+      S.sync.close = S.sync.close || DB.newId(); writeCache();                       // the same id if the answer to the first try was lost
+      try { await DB.closeSession(S.sessionId, A.carryForward(S), S.sync.rev, S.sync.close); }
+      catch (e) {
+        if (e.code !== 'CONFLICT' && e.code !== 'P0002') throw e;
+        await startMerge(S, e.code === 'CONFLICT' ? await DB.openSession() : null);
+        if (e.code === 'CONFLICT' && !ui.merge) toast('อีกเครื่องเพิ่งบันทึก ใช้ข้อมูลล่าสุดแล้ว ดูผลแล้วกดจบเกมอีกครั้ง', null);
+        ui.busy = null; render(); return;
+      }
       var snap = A.endGame(S, S.title || todayTitle());
-      S.sessionId = null; S.title = null; S.share = null;   // next night opens at its first check-in; its own link
+      S.sessionId = null; S.title = null; S.share = null; S.sync = M.fresh(null);   // next night opens at its first check-in; its own link
       S.players.forEach(function (p) { p.active = false; });
       ui.undos = []; ui.allStats = null;
       changed(); renderDate();
@@ -1534,21 +1683,21 @@
     var t = e.target.closest('[data-act]');
     if (!t || t.tagName === 'INPUT' || t.tagName === 'SELECT') return;
     var a = t.dataset.act;
-    if (a === 'logout') { DB.signOut().then(function () { location.reload(); }); return; }
+    if (a === 'logout') { DB.signOut().then(function () { location.reload(); }, function (e) { toast('ออกจากระบบไม่ได้: ' + errMsg(e), null); }); return; }
     if (a === 'reload') { location.reload(); return; }
     if (a === 'forgot') { showGate(forgotHtml()); return; }
     if (a === 'tologin') { showGate(loginHtml()); return; }
     if (!S) return;
     var ci = +t.dataset.ci, before = JSON.stringify(S), msg = null, snap = before, birdToast = null;
     if (a !== 'undo' && a !== 'tab') ui.toast = null;
-    if (a === 'tab') { ui.tab = t.dataset.tab; ui.confirm = null; ui.editId = null; ui.sel = null; ui.editMembers = false; ui.editPlayer = null; ui.resetId = null; ui.restPick = false; try { window.scrollTo(0, 0); } catch (x) { } }
+    if (a === 'tab') { ui.tab = t.dataset.tab; ui.confirm = null; ui.editId = null; ui.sel = null; ui.editMembers = false; ui.editPlayer = null; ui.restPick = false; try { window.scrollTo(0, 0); } catch (x) { } }
     else if (a === 'sync') { if (sync.dirty) runSync(); }
     else if (a === 'theme-toggle') { setTheme(themeNow() === 'dark' ? 'light' : 'dark'); renderThemeBtn(); return; }
     else if (a === 'undo') {
       var step = ui.undos.pop();
       if (step) {
-        var keep = { days: S.days, sessionId: S.sessionId, title: S.title };
-        S = JSON.parse(step.snap); S.days = keep.days; S.sessionId = keep.sessionId; S.title = keep.title;
+        var keep = { days: S.days, sessionId: S.sessionId, title: S.title, sync: S.sync };
+        S = JSON.parse(step.snap); S.days = keep.days; S.sessionId = keep.sessionId; S.title = keep.title; S.sync = keep.sync;
         A.normalize(S); ui.sel = null;
         toast('ย้อนกลับแล้ว: ' + step.label, null);
       } else ui.toast = null;
@@ -1622,8 +1771,13 @@
     else if (a === 'new-done') { ui.newIds = []; }
     else if (a === 'edit-player-cancel') ui.editPlayer = null;
     else if (a === 'theme') { setTheme(t.dataset.v); }
-    else if (a === 'admin-reset') { ui.resetId = t.dataset.id; }
-    else if (a === 'admin-reset-cancel') { ui.resetId = null; }
+    else if (a === 'admin-reset') { adminAction({ action: 'reset', id: t.dataset.id }); return; }
+    else if (a === 'invite-again') { adminAction({ action: 'add', email: t.dataset.email }); return; }
+    else if (a === 'invite-cancel') { if (confirmTap('inv' + t.dataset.email)) { adminAction({ action: 'uninvite', email: t.dataset.email }, 'ยกเลิกคำเชิญแล้ว'); return; } }
+    else if (a === 'link-share') { if (navigator.share) navigator.share({ title: 'Budmintan', text: ui.link.text, url: ui.link.url }).catch(function () { }); else shareText(ui.link.url); return; }
+    else if (a === 'link-close') { ui.link = null; }
+    else if (a === 'merge-ok') { answerMerge(true); return; }
+    else if (a === 'merge-drop') { if (confirmTap('drop')) { answerMerge(false); return; } }
     else if (a === 'admin-remove') { if (confirmTap('adm' + t.dataset.id)) { adminAction({ action: 'remove', id: t.dataset.id }, 'ถอดสิทธิ์ผู้ดูแลแล้ว'); return; } }
     else if (a === 'admins-reload') { ui.admins = null; }
     else if (a === 'edit-cancel') ui.editId = null;
@@ -1650,6 +1804,7 @@
     else if (a === 'level') {
       setLevel(+t.dataset.id, t.value);
     }
+    else if (a === 'merge-on') { ui.merge.items[+t.dataset.i].on = t.checked; render(); return; }
     else if (a === 'wakesw') { setWake(t.checked); render(); return; }
     else if (a === 'h2h') { ui.h2h = ui.h2h || [null, null]; ui.h2h[+t.dataset.i] = t.value ? +t.value : null; render(); return; }
     else if (a === 'score') {
@@ -1667,21 +1822,27 @@
     if (f.id === 'loginForm') {
       var btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'กำลังเข้าสู่ระบบ…';
       try { var u = await DB.signIn($('email').value.trim(), $('password').value); await startFor(u); }
-      catch (err) { showGate(loginHtml('เข้าสู่ระบบไม่ได้: ' + errMsg(err))); }
-      return;
-    }
-    if (f.id === 'forgotForm') {
-      var em = $('femail').value.trim();
-      try { await DB.resetPassword(em, location.origin + location.pathname); showGate(forgotHtml(null, 'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ' + em + ' แล้ว เปิดอีเมลบนเครื่องนี้แล้วกดลิงก์')); }
-      catch (err) { showGate(forgotHtml('ส่งไม่ได้: ' + errMsg(err))); }
+      catch (err) { showGate(loginHtml('เข้าสู่ระบบไม่ได้: ' + signInErr(err))); }
       return;
     }
     if (f.id === 'recoverForm') {
-      var p1 = $('rpw').value, p2 = $('rpw2').value;
-      if (p1.length < 8) { showGate(recoverHtml('รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร')); return; }
-      if (p1 !== p2) { showGate(recoverHtml('รหัสผ่านสองช่องไม่ตรงกัน')); return; }
-      try { var ru = await DB.updatePassword(p1); await startFor(ru); toast('ตั้งรหัสผ่านใหม่แล้ว', null); }
-      catch (err) { showGate(recoverHtml('ตั้งรหัสผ่านไม่ได้: ' + errMsg(err))); }
+      var bad = badPair($('rpw').value, $('rpw2').value);
+      if (bad) { showGate(recoverHtml(bad)); return; }
+      f.querySelector('button').disabled = true;
+      try { var ru = await DB.useLink(link.token, link.email, $('rpw').value); linkDone(); await startFor(ru); toast('ตั้งรหัสผ่านใหม่แล้ว', null); }
+      catch (err) { showGate(recoverHtml('ตั้งรหัสผ่านไม่ได้: ' + linkErr(err))); }
+      return;
+    }
+    if (f.id === 'inviteForm') {
+      var ipw = $('ipw') ? $('ipw').value : null, bad2 = link.account ? null : badPair(ipw, $('ipw2').value);
+      if (bad2) { showGate(inviteHtml(bad2)); return; }
+      f.querySelector('button').disabled = true;
+      try {
+        if (link.account && !link.here) await DB.signIn(link.email, ipw);
+        var inv = await DB.useInvite(link.token, link.email, link.account ? null : ipw), cname = link.club;
+        ui.user = inv.user; try { localStorage.setItem(clubKey(), JSON.stringify({ id: inv.club, name: cname })); } catch (x) { }
+        linkDone(); await startFor(inv.user); toast('เข้าเป็นผู้ดูแล ' + cname + ' แล้ว', null);
+      } catch (err) { showGate(inviteHtml('เข้าก๊วนไม่ได้: ' + linkErr(err))); }
       return;
     }
     if (!S) return;
@@ -1722,12 +1883,7 @@
       } catch (err) { ui.busy = null; toast('สร้างก๊วนไม่ได้: ' + errMsg(err), null); render(); }
     }
     else if (f.id === 'adminAddForm') {
-      var em2 = $('admEmail').value.trim(), pw2 = $('admPw').value;
-      if (await adminAction({ action: 'add', email: em2, password: pw2 }, null)) { $('admEmail').value = ''; $('admPw').value = ''; }
-    }
-    else if (f.id === 'adminResetForm') {
-      if (await adminAction({ action: 'reset', id: f.dataset.id, password: $('admResetPw').value }, 'ตั้งรหัสผ่านใหม่ให้แล้ว แจ้งรหัสนี้ให้เจ้าของบัญชี')) ui.resetId = null;
-      render();
+      if (await adminAction({ action: 'add', email: $('admEmail').value.trim() }) && $('admEmail')) $('admEmail').value = '';
     }
     else if (f.id === 'mmrForm') {
       var val = parseInt($('mmrIn').value, 10);
@@ -1769,7 +1925,7 @@
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') keepAwake(); });
 
   /* ---------- self-update ----------
-     GitHub Pages lets phones cache index.html for up to 10 minutes, and a home-screen app can keep an old copy longer.
+     A home-screen app can keep an old copy of the page for a long time.
      On start and whenever the app comes back to the front, fetch index.html past every cache and compare its ?v= stamp
      with the one this page loaded; if it moved on, reload at a URL the cache has never seen. Local changes are already
      in localStorage, so a reload loses nothing. Never while typing; at most one try per new stamp. */

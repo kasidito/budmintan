@@ -7,6 +7,9 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": false,
+  // The site itself: only what .assetsignore names, with the headers in _headers. /api goes to the Worker, and so does
+  // any address with no file, which answers 404.
+  "assets": { "directory": ".", "run_worker_first": ["/api/*"] },
   // Requests are logged by worker/index.ts, without addresses or tokens. Cloudflare's own per-request log is off
   // because it stores headers. It still adds the request's URL to each of our lines: keep secrets out of URLs.
   "observability": {

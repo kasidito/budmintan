@@ -1,6 +1,6 @@
 # Budmintan (จัดคู่ก๊วนแบด)
 
-A web app for running a badminton club night. The admin checks players in, the app draws doubles matches court by court so everyone plays a similar number of games, results go into an MMR ranking, and every match is saved to Supabase.
+A web app for running a badminton club night. The admin checks players in, the app draws doubles matches court by court so everyone plays a similar number of games, results go into an MMR ranking, and every match is saved to a Cloudflare D1 database.
 
 Built for one admin on an iPad or phone at the court. Players do not log in.
 
@@ -19,8 +19,9 @@ Built for one admin on an iPad or phone at the court. Players do not log in.
 - **All-time stats**: nights, games, win rate, MMR graph, best partner, toughest opponent and longest win streak per member.
 - **Clubs**: separate ก๊วน with their own members, nights and admins.
 - **Backups**: Settings → ดาวน์โหลดข้อมูลทั้งหมด saves every table as a JSON file.
-- **Password**: forgot-password email and change-password in Settings.
-- **Works offline**: every change is kept on the device and saved to Supabase as soon as the connection is back. The header shows the save status.
+- **Admins by link**: invite an admin, or send one a link that sets a new password, over LINE. No emails are sent.
+- **Two devices**: they follow each other every few seconds. If both saved results while one was offline, the app shows the ones missing and keeps every match once.
+- **Works offline**: every change is kept on the device and saved to the server as soon as the connection is back. The header shows the save status.
 - **iPad layouts** for portrait and landscape; a sun/moon button in the header switches light and dark.
 
 ## Using it
@@ -38,12 +39,14 @@ The header pill shows บันทึกแล้ว (saved), รอบันท
 ```
 index.html            page shell, icon sprite, script tags
 css/app.css           all styles (light/dark tokens, phone and iPad layouts)
-js/config.js          Supabase URL and publishable key (safe to commit)
+worker/               the API, one Cloudflare Worker in TypeScript
+d1/migrations/        database schema, in the order applied
 js/algo.js            matching, MMR and parsing rules — pure functions, unit tested
-js/db.js              Supabase calls
+js/merge.js           what to keep when two devices saved the same night
+js/db.js              calls to the API
 js/app.js             UI, local cache, background sync
-supabase/migrations/  database schema and functions, in the order applied
-tests/                unit tests and an end-to-end smoke test with a fake Supabase
+supabase/             the old backend, kept until the data has moved
+tests/                unit, API and end-to-end tests, the last two on the real Worker with a local D1
 docs/UAT.md           user acceptance test checklist
 CLAUDE.md             decisions and conventions for anyone (or any AI) changing the code
 ```
@@ -52,45 +55,28 @@ No build step. The files are served as they are.
 
 ## Setup
 
-### Supabase
+One Cloudflare Worker serves both the static files and `/api`, with its data in D1. Account **Budmintan**; free plan.
 
-Project `badminton-matchmaker` (Singapore, `vhvlhuimelqsnglhayxs`). **Paused since December 2026** while the app moves to Cloudflare Workers + D1 (see [docs/MIGRATION.md](docs/MIGRATION.md)); sign-in and saving do not work until it is resumed or the move is done. Do not delete it.
+1. `npm ci --ignore-scripts`, then set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+2. Database: `npx wrangler d1 migrations apply DB --env staging --remote`.
+3. Secret, once per Worker: `npx wrangler secret put AUTH_SECRET --env staging` (32 random bytes). Changing it later makes every password invalid.
+4. Deploy: `npx wrangler deploy --env staging`. Without `--env staging` it is production, which has no database yet ([docs/MIGRATION.md](docs/MIGRATION.md)).
+5. First admin: add the `users`, `clubs` and `club_admins` rows, then `node tools/password-link.js <email> --env=staging` prints a single-use link that sets the password. After that admins invite each other from Settings → ผู้ดูแลก๊วน.
 
-1. Apply the files in `supabase/migrations/` in name order (SQL editor, or `supabase db push`).
-2. Authentication → Users → **Add user** with the admin's email and a password.
-3. Make that user the admin of a club (SQL editor). After that, admins add other admins and new clubs from the app (Settings → ก๊วน / ผู้ดูแลก๊วน), through the `manage-admins` edge function:
-   ```sql
-   insert into public.clubs (name) values ('ก๊วนแบด');
-   insert into public.club_admins (club_id, user_id)
-   select (select max(id) from public.clubs), id from auth.users where email = 'you@example.com';
-   ```
-   Deploy `supabase/functions/manage-admins` (verify JWT on).
-4. Authentication → URL Configuration: set **Site URL** to `https://kasidito.github.io/budmintan/` and add the same address under **Redirect URLs**. The forgot-password email links back here.
-
-Row level security limits every row to the admins of its club (`club_admins`); a signed-in user who runs no club sees nothing. The key in `js/config.js` is the publishable key, which is meant to be public. Never commit the `service_role` key.
-
-### Email (forgot password)
-
-Supabase's built-in mailer only reaches members of the Supabase organisation. To email every admin, set custom SMTP:
-
-- **No domain (simplest): Gmail.** Google account → Security → turn on 2-Step Verification → App passwords → create one named "Supabase" (16 characters).
-  Supabase → Authentication → Emails → SMTP Settings → enable custom SMTP: host `smtp.gmail.com`, port `587`, username = the Gmail address, password = the app password, sender email = the same Gmail, sender name `Budmintan`. Save. Gmail allows about 500 emails a day.
-- **With your own domain: Resend** (free tier). Verify the domain in Resend, create an API key, then the same SMTP screen: host `smtp.resend.com`, port `465`, username `resend`, password = the API key. Without a verified domain Resend only delivers to the Resend account's own email.
-- Optional: Authentication → Emails → Templates → Reset password, Thai subject "ตั้งรหัสผ่านใหม่ Budmintan"; and Security notifications → Password changed, to email admins when their password changes.
-
-### Hosting on GitHub Pages
-
-Repository → Settings → Pages → Deploy from a branch → `main` / root. The site appears at `https://<user>.github.io/budmintan/ (repo renamed from badminton-matchmaker on 21 Oct 2026; GitHub does not redirect the old Pages address)`.
+Only the files named in `.assetsignore` are public. The old Supabase project (`supabase/`) is **paused and must not be deleted**: it still holds the history until the data has moved.
 
 ## Tests
 
 ```bash
-npm test              # unit tests: js/algo.js and the Apps Script (Node 18+)
-npm run e2e           # both UI runs against the fake Supabase (needs Playwright + Chromium)
+npm test              # unit tests: js/algo.js and js/merge.js (Node 22)
+npm run e2e           # UI runs against the real Worker on a local D1 (needs Playwright + Chromium)
                       #   tests/smoke.js  main evening on iPad landscape
-                      #   tests/flows.js  phone width, undo, reset, import, late arrival, admins, clubs, non-admin
+                      #   tests/flows.js  phone and iPad evening, undo, reset, import, admins, clubs, non-admin
+                      #   tests/devices.js  two devices, offline and conflicts
+                      #   tests/a11y.js   contrast and 44 px targets on every screen
 npm run explore       # seeded random long run (phone + iPad, light + dark) with invariant checks: node tests/explore.js [seed] [steps]
-npm run test:db       # replays every migration in PGlite and checks what each kind of user can read and write
+npm run test:api      # the API: sign-in, permissions, sync, what is public
+npm run test:db       # the old Supabase schema: replays every migration in PGlite and checks what each kind of user can read and write
 npm run uat           # walks docs/UAT.md
 ```
 

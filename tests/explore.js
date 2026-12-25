@@ -1,36 +1,26 @@
-/* Randomised long-run check ("monkey test") against tests/fake-supabase.js.
+/* Randomised long-run check ("monkey test") against the real Worker on a local D1 (tests/app-server.js).
    Plays whole nights with random taps (results, redraws, swaps, rests, check-outs, undo, court changes,
    tab switches) at phone and tablet sizes, in light and dark, and checks invariants after every step.
    Seeded, so a failure can be replayed: node tests/explore.js [seed] [steps] */
-const { launch } = require('./browser');
-const http = require('http');
+const parts = require('./parts');
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const fake = fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8');
-const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png' };
-const server = http.createServer((req, res) => {
-  const p = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
-  fs.readFile(p, (e, buf) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[path.extname(p)] || 'text/plain' }); res.end(buf); });
-});
+let app, check;
 const SEED = +(process.argv[2] || 7), STEPS = +(process.argv[3] || 220);
 function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
-const results = [];
-const check = (name, cond, detail) => { results.push({ name, ok: !!cond, detail }); return !!cond; };
 
 async function run(browser, base, label, viewport, scheme, seed) {
   const R = rng(seed), pick = a => a[Math.floor(R() * a.length)];
-  const ctx = await browser.newContext({ viewport, colorScheme: scheme });
+  const ctx = await browser.newContext({ isMobile: true, hasTouch: true, viewport, colorScheme: scheme });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', d => { errors.push('dialog: ' + d.message()); d.dismiss(); });
-  await page.route('**/supabase.js', r => r.fulfill({ body: fake, contentType: 'application/javascript' }));
   await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }));
+  await app.reset();
   await page.goto(base);
-  await page.evaluate(() => localStorage.clear());
-  await page.reload();
   await page.waitForSelector('#loginForm');
   await page.fill('#email', 'admin@example.com');
   await page.fill('#password', 'correct-horse');
@@ -105,7 +95,7 @@ async function run(browser, base, label, viewport, scheme, seed) {
   // the server must end up with exactly what the screen shows
   await page.waitForSelector('#syncPill.saved', { timeout: 10000 }).catch(() => {});
   const S = await state();
-  const d = await page.evaluate(() => window.__fakeDb());
+  const d = await app.db();
   const open = d.sessions.find(s => s.status === 'open' && s.club_id === 1);
   check(`${label}: no invariant broke in ${STEPS} steps (${saves} results saved)`, violations === 0, violations + ' bad steps');
   check(`${label}: saved matches equal finished matches on screen`, open && d.matches.filter(m => m.session_id === open.id).length === S.done.length, open && (d.matches.filter(m => m.session_id === open.id).length + ' vs ' + S.done.length));
@@ -115,23 +105,16 @@ async function run(browser, base, label, viewport, scheme, seed) {
   await page.click('[data-act=end]');
   await page.click('[data-act=end]');
   await page.waitForFunction(() => !document.querySelector('.busy'), null, { timeout: 15000 });
-  const d2 = await page.evaluate(() => window.__fakeDb());
+  const d2 = await app.db();
   check(`${label}: end of night closes it and leaves no open night`, !d2.sessions.some(s => s.status === 'open' && s.club_id === 1));
   check(`${label}: no script errors`, errors.length === 0, errors.slice(0, 5).join(' | '));
   await ctx.close();
 }
 
-(async () => {
-  await new Promise(r => server.listen(0, r));
-  const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await launch();
-  await run(browser, base, 'phone/light', { width: 390, height: 844 }, 'light', SEED);
-  await run(browser, base, 'phone/dark', { width: 375, height: 667 }, 'dark', SEED + 1);
-  await run(browser, base, 'ipad/landscape', { width: 1180, height: 820 }, 'light', SEED + 2);
-  await run(browser, base, 'ipad/portrait', { width: 820, height: 1180 }, 'dark', SEED + 3);
-  await browser.close(); server.close();
-  let failed = 0;
-  results.forEach(r => { if (!r.ok) failed++; console.log((r.ok ? 'ok   ' : 'FAIL ') + r.name + (r.ok || r.detail == null ? '' : '  -> ' + r.detail)); });
-  console.log(`\n${results.length - failed}/${results.length} passed (seed ${SEED})`);
-  process.exit(failed ? 1 : 0);
-})().catch(e => { console.error(e); server.close(); process.exit(1); });
+const part = (...a) => (browser, server, c) => { app = server; check = c; return run(browser, app.base, ...a); };
+parts(__filename, [
+  part('phone/light', { width: 390, height: 844 }, 'light', SEED),
+  part('phone/dark', { width: 375, height: 667 }, 'dark', SEED + 1),
+  part('ipad/landscape', { width: 1180, height: 820 }, 'light', SEED + 2),
+  part('ipad/portrait', { width: 820, height: 1180 }, 'dark', SEED + 3)
+]);

@@ -1,21 +1,14 @@
 /* Accessibility pass: axe-core (colour contrast, WCAG target size) plus our own 44 px tap-target rule,
-   on every tab at phone size in light and dark, and on the iPad in light.
+   on every screen, phone and 11-inch iPad on its side, light and dark.
    Run: node tests/a11y.js   (part of npm run e2e) */
-const { launch } = require('./browser');
-const http = require('http');
+const run = require('./parts');
+const { IPAD, PHONE } = require('./browser');
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const fake = fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8');
 const axe = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
-const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png' };
-const server = http.createServer((req, res) => {
-  const p = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
-  fs.readFile(p, (e, buf) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[path.extname(p)] || 'text/plain' }); res.end(buf); });
-});
-const results = [];
-const check = (name, cond, detail) => results.push({ name, ok: !!cond, detail });
+let app, check;
 
 // 44 px rule: every visible control; .modechip and label.sw carry an invisible ring (::after) that adds 16 px
 const small = () => [...document.querySelectorAll('button, a[href], select, summary, input:not([type=checkbox]), label.sw')]
@@ -25,7 +18,7 @@ const small = () => [...document.querySelectorAll('button, a[href], select, summ
   .map(x => (x.e.dataset.act || x.e.className || x.e.tagName) + ' ' + Math.round(x.w) + 'x' + Math.round(x.h));
 
 async function audit(page, label) {
-  await page.addScriptTag({ content: axe });
+  await page.evaluate(axe);
   const r = await page.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'rule', values: ['color-contrast', 'target-size'] }, resultTypes: ['violations'] })).violations
     .map(v => v.id + ': ' + v.nodes.slice(0, 4).map(n => n.target.join(' ') + (n.any[0] && n.any[0].data && n.any[0].data.contrastRatio ? ' (' + n.any[0].data.contrastRatio + ')' : '')).join(', ')));
   check(`${label}: axe contrast and target size`, r.length === 0, r.join(' | '));
@@ -48,12 +41,21 @@ async function audit(page, label) {
   check(`${label}: every control is at least 44 px`, s.length === 0, s.join(', '));
 }
 
-async function run(browser, base, label, viewport, scheme) {
-  const ctx = await browser.newContext({ viewport, colorScheme: scheme });
+async function screens(browser, base, label, device, scheme) {
+  await app.reset();
+  const ctx = await browser.newContext({ ...device, colorScheme: scheme });
   const page = await ctx.newPage();
-  await page.route('**/supabase.js', r => r.fulfill({ body: fake, contentType: 'application/javascript' }));
   await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.goto(base);
+  const shot = async n => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${label.replace('/', '-')}-${n}.png` }); };
+  const gate = async (hash, sel, n) => { await page.goto('about:blank'); await page.goto(base + '#' + hash); await page.waitForSelector(sel); await audit(page, label + ' ' + n); await shot(n); };
+  await page.waitForSelector('#loginForm'); await audit(page, label + ' sign-in');
+  await page.click('[data-act=forgot]'); await audit(page, label + ' forgot password'); await shot('forgot');
+  await gate(await app.passwordLink('u1'), '#recoverForm', 'set password');
+  await gate(await app.inviteLink('new@example.com'), '#ipw2', 'invitation new');
+  await app.sql("insert into users (id, email) values ('u2', 'known@example.com')");
+  await gate(await app.inviteLink('known@example.com'), '#inviteForm', 'invitation known');
+  await page.goto('about:blank'); await page.goto(base); await page.waitForSelector('#loginForm');
   await page.fill('#email', 'admin@example.com'); await page.fill('#password', 'correct-horse'); await page.click('#loginForm button');
   await page.waitForSelector('#gate', { state: 'hidden' });
   await page.click('[data-tab=people]');
@@ -67,20 +69,12 @@ async function run(browser, base, label, viewport, scheme) {
   await audit(page, label + ' courts');
   for (const t of ['people', 'rank', 'sum']) { await page.click(`[data-tab=${t}]`); await page.waitForTimeout(150); await audit(page, label + ' ' + t); }
   await page.click('#setBtn'); await page.waitForTimeout(150);
-  await audit(page, label + ' settings');
+  await page.waitForSelector('.alist'); await audit(page, label + ' settings');
+  await page.evaluate(() => document.querySelector('.alist').scrollIntoView({ block: 'center' })); await shot('admins');
+  await page.fill('#admEmail', 'friend@example.com'); await page.click('#adminAddForm button[type=submit]'); await page.waitForSelector('.livelink');
+  await audit(page, label + ' invitation link'); await shot('link');
   await ctx.close();
 }
 
-(async () => {
-  await new Promise(r => server.listen(0, r));
-  const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await launch();
-  await run(browser, base, 'phone/light', { width: 390, height: 844 }, 'light');
-  await run(browser, base, 'phone/dark', { width: 390, height: 844 }, 'dark');
-  await run(browser, base, 'ipad/light', { width: 1180, height: 820 }, 'light');
-  await browser.close(); server.close();
-  let failed = 0;
-  results.forEach(r => { if (!r.ok) failed++; console.log((r.ok ? 'ok   ' : 'FAIL ') + r.name + (r.ok || !r.detail ? '' : '  -> ' + r.detail)); });
-  console.log(`\n${results.length - failed}/${results.length} passed`);
-  process.exit(failed ? 1 : 0);
-})().catch(e => { console.error(e); server.close(); process.exit(1); });
+const part = (...a) => (browser, server, c) => { app = server; check = c; return screens(browser, app.base, ...a); };
+run(__filename, [part('phone/light', PHONE, 'light'), part('phone/dark', PHONE, 'dark'), part('ipad/light', IPAD, 'light'), part('ipad/dark', IPAD, 'dark')]);

@@ -1,13 +1,21 @@
 /* Sign-in. The browser stretches the password (PBKDF2, salted with the email) and sends the result; here it is
    hashed again with a random salt and a secret that is not in the database, because a free Worker has 10 ms of CPU. */
-import { ApiError, refused } from './http';
+import { ApiError, forbidden, refused } from './http';
 import { COOKIE, SESSION_MS, cookieFor, hex, requireUser, sha256 } from './access';
 import type { Ctx } from './index';
 import * as v from './validate';
 
 const TRIES = 10, ACCOUNT_TRIES = 100, WINDOW_MS = 15 * 60_000;
+export const INVITE_MS = 7 * 86400_000, RESET_MS = 86400_000;
 
-function randomToken(): string {
+/* Which links still work; ?1 is the time now. Asked again when a link is used, so a link kept by an admin who has
+   since been removed is dead: an invitation needs its maker to run the club still, and a reset needs its maker to run
+   every club of that account. */
+export const LIVE_INVITE = 'i.expires_at > ?1 and exists (select 1 from club_admins a where a.club_id = i.club_id and a.user_id = i.invited_by)';
+const LIVE_LINK = `l.expires_at > ?1 and (l.made_by is null or not exists (select 1 from club_admins t where t.user_id = l.user_id
+  and t.club_id not in (select club_id from club_admins where user_id = l.made_by)))`;
+
+export function randomToken(): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 async function mac(env: Env, message: string): Promise<ArrayBuffer> {
@@ -16,7 +24,7 @@ async function mac(env: Env, message: string): Promise<ArrayBuffer> {
   const key = await crypto.subtle.importKey('raw', enc.encode(env.AUTH_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return crypto.subtle.sign('HMAC', key, enc.encode(message));
 }
-export async function hashKey(env: Env, key: string): Promise<{ salt: string; hash: string }> {
+async function hashKey(env: Env, key: string): Promise<{ salt: string; hash: string }> {
   const salt = randomToken();
   return { salt, hash: hex(await mac(env, `pw:${salt}:${key}`)) };
 }
@@ -86,8 +94,8 @@ const linkHash = (ctx: Ctx) => {
 };
 export async function linkInfo(ctx: Ctx) {
   await limit(ctx);
-  const row = await ctx.db.prepare('select u.email from password_links l join users u on u.id = l.user_id where l.token_hash = ? and l.expires_at > ?')
-    .bind(await linkHash(ctx), Date.now()).first<{ email: string }>();
+  const row = await ctx.db.prepare(`select u.email from password_links l join users u on u.id = l.user_id where l.token_hash = ?2 and ${LIVE_LINK}`)
+    .bind(Date.now(), await linkHash(ctx)).first<{ email: string }>();
   if (!row) throw refused('bad_link');
   return row;
 }
@@ -95,15 +103,52 @@ export async function useLink(ctx: Ctx) {
   await limit(ctx);
   const { db } = ctx, { salt, hash } = await hashKey(ctx.env, v.key(ctx.body.key)), link = await linkHash(ctx), token = randomToken(), now = Date.now();
   // One transaction: the link is gone only if the password is set, and a second use finds no owner.
-  const owner = '(select user_id from password_links where token_hash = ?1 and expires_at > ?2)';
+  const owner = `(select l.user_id from password_links l where l.token_hash = ?2 and ${LIVE_LINK})`;
   const [user] = await db.batch<{ id: string; email: string }>([
-    db.prepare(`update users set pw_salt = ?3, pw_hash = ?4, last_sign_in_at = ?5 where id = ${owner} returning id, email`).bind(link, now, salt, hash, new Date(now).toISOString()),
-    db.prepare(`delete from auth_sessions where user_id = ${owner}`).bind(link, now),
-    db.prepare('insert into auth_sessions (token_hash, user_id, expires_at) select ?3, user_id, ?4 from password_links where token_hash = ?1 and expires_at > ?2')
-      .bind(link, now, await sha256(token), now + SESSION_MS),
-    db.prepare(`delete from password_links where user_id = ${owner}`).bind(link, now),
+    db.prepare(`update users set pw_salt = ?3, pw_hash = ?4, last_sign_in_at = ?5 where id = ${owner} returning id, email`).bind(now, link, salt, hash, new Date(now).toISOString()),
+    db.prepare(`delete from auth_sessions where user_id = ${owner}`).bind(now, link),
+    db.prepare(`insert into auth_sessions (token_hash, user_id, expires_at) select ?3, l.user_id, ?4 from password_links l where l.token_hash = ?2 and ${LIVE_LINK}`)
+      .bind(now, link, await sha256(token), now + SESSION_MS),
+    db.prepare(`delete from password_links where user_id = ${owner}`).bind(now, link),
   ]);
   if (!user?.results[0]) throw refused('bad_link');
   ctx.cookie = cookieFor(token, SESSION_MS / 1000);
   return { user: user.results[0] };
+}
+
+/* Invitation to run a club. A new person sets a password here. Someone with an account must be signed in to it: the
+   link never touches an existing password, and holding the account without the link gives nothing. */
+export async function inviteInfo(ctx: Ctx) {
+  await limit(ctx);
+  const row = await ctx.db.prepare(`select c.name as club, i.email, exists (select 1 from users u where u.email = i.email) as account
+                                    from club_invites i join clubs c on c.id = i.club_id where i.token_hash = ?2 and ${LIVE_INVITE}`)
+    .bind(Date.now(), await linkHash(ctx)).first<{ club: string; email: string; account: number }>();
+  if (!row) throw refused('bad_link');
+  return { ...row, account: row.account === 1 };
+}
+export async function useInvite(ctx: Ctx) {
+  const { email, account } = await inviteInfo(ctx), { db, user } = ctx, link = await linkHash(ctx), now = Date.now();
+  const invite = `club_invites i where i.token_hash = ?2 and ${LIVE_INVITE}`;
+  if (account) {
+    if (user?.email !== email) throw forbidden('sign_in_first');
+    const [, used] = await db.batch<{ club_id: number }>([
+      db.prepare(`insert into club_admins (club_id, user_id) select i.club_id, ?3 from ${invite} on conflict do nothing`).bind(now, link, user.id),
+      db.prepare(`delete from club_invites as i where i.token_hash = ?2 and ${LIVE_INVITE} returning club_id`).bind(now, link),
+    ]);
+    if (!used?.results[0]) throw refused('bad_link');
+    return { user: { id: user.id, email }, club: used.results[0].club_id };
+  }
+  const { salt, hash } = await hashKey(ctx.env, v.key(ctx.body.key)), token = randomToken(), id = crypto.randomUUID();
+  // Everything after the first statement needs the account it made, so of two people opening the link one gets nothing.
+  const made = 'exists (select 1 from users where id = ?3)';
+  const [, , , used] = await db.batch<{ club_id: number }>([
+    db.prepare(`insert into users (id, email, pw_salt, pw_hash, last_sign_in_at) select ?3, i.email, ?4, ?5, ?6 from ${invite} on conflict (email) do nothing`)
+      .bind(now, link, id, salt, hash, new Date(now).toISOString()),
+    db.prepare(`insert into club_admins (club_id, user_id) select i.club_id, ?3 from ${invite} and ${made}`).bind(now, link, id),
+    db.prepare('insert into auth_sessions (token_hash, user_id, expires_at) select ?, id, ? from users where id = ?').bind(await sha256(token), now + SESSION_MS, id),
+    db.prepare(`delete from club_invites where token_hash = ?2 and expires_at > ?1 and ${made} returning club_id`).bind(now, link, id),
+  ]);
+  if (!used?.results[0]) throw refused('bad_link');
+  ctx.cookie = cookieFor(token, SESSION_MS / 1000);
+  return { user: { id, email }, club: used.results[0].club_id };
 }

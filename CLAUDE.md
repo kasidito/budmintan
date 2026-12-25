@@ -97,6 +97,7 @@ The live app does not use it yet: `js/db.js` still talks to Supabase until step 
 - **A night has a version** (`sessions.rev`). `sync` and `close` send the `rev` they last saw and a `save_id` made once per save. Older `rev`: nothing is written, 409 `CONFLICT` with the current `rev`. Same `save_id` again: success, nothing written. Night closed: `P0002`.
 - Error codes match what `app.js` already knows: `23505` duplicate, `P0002` night not open, `P0001` refused, `42501` not yours, `22023` bad input.
 - Sign-in: the browser sends PBKDF2 of the password, the Worker stores an HMAC of that with a per-user salt and `AUTH_SECRET` (a Worker secret, never in the repo). Changing `AUTH_SECRET` makes every password invalid.
+- Other admins come in through a single-use link (`club_invites`), never a password someone else chose. An invitation or reset link stops working when the admin who made it loses the right to make it (`LIVE_INVITE`, `LIVE_LINK` in `worker/auth.ts`); keep that check where the link is used.
 - Logs hold the route pattern, status, time and rows written. Never log a name, email, address, token or full URL.
 - Secret tokens go in the request body, never in a URL.
 

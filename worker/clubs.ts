@@ -1,7 +1,7 @@
 /* Clubs, their members, pair rules, admins, and the error log. ctx.club has already been checked by worker/index.ts. */
 import { ApiError, forbidden, invalid, refused } from './http';
-import { requireUser } from './access';
-import { hashKey } from './auth';
+import { requireUser, sha256 } from './access';
+import { INVITE_MS, LIVE_INVITE, RESET_MS, randomToken } from './auth';
 import type { Ctx } from './index';
 import * as v from './validate';
 
@@ -94,51 +94,49 @@ export async function deleteRule(ctx: Ctx) {
   return { ok: true };
 }
 
-/* ---- admins of this club (was the manage-admins edge function) ---- */
+/* ---- admins of this club (was the manage-admins edge function) ----
+   Nobody sets a password for someone else. `add` and `reset` give a single-use link that the admin passes on. */
 export async function admins(ctx: Ctx) {
   const me = requireUser(ctx.user), { db, body, club } = ctx;
-  const list = async () => (await db.prepare(
-    'select u.id, u.email, u.last_sign_in_at from club_admins a join users u on u.id = a.user_id where a.club_id = ? order by a.created_at, u.id',
-  ).bind(club).all()).results.map((r) => ({ ...r, me: r.id === me.id }));
+  const list = async () => {
+    const [people, invites] = await db.batch<v.Row>([
+      db.prepare('select u.id, u.email, u.last_sign_in_at from club_admins a join users u on u.id = a.user_id where a.club_id = ? order by a.created_at, u.id').bind(club),
+      db.prepare(`select i.email, i.expires_at from club_invites i where i.club_id = ?2 and ${LIVE_INVITE} order by i.email`).bind(Date.now(), club),
+    ]);
+    return { admins: people!.results.map((r) => ({ ...r, me: r.id === me.id })), invites: invites!.results };
+  };
   const target = () => { if (typeof body.id !== 'string' || body.id.length > 64) throw invalid('id'); return body.id; };
+  const address = () => { try { return v.email(body.email); } catch { throw new ApiError(400, 'bad_email'); } };
 
-  if (body.action === 'list') return { admins: await list() };
+  if (body.action === 'list') return list();
 
   if (body.action === 'add') {
-    let email: string;
-    try { email = v.email(body.email); } catch { throw new ApiError(400, 'bad_email'); }
-    let created = false;
-    if (!await db.prepare('select 1 from users where email = ?').bind(email).first()) {
-      if (body.key == null) throw new ApiError(400, 'short_password');
-      const { salt, hash } = await hashKey(ctx.env, v.key(body.key));
-      const r = await db.prepare('insert into users (id, email, pw_salt, pw_hash) values (?, ?, ?, ?) on conflict (email) do nothing').bind(crypto.randomUUID(), email, salt, hash).run();
-      created = r.meta.changes > 0;
-    }
-    await db.prepare('insert into club_admins (club_id, user_id) select ?, id from users where email = ? on conflict do nothing').bind(club, email).run();
-    return { admins: await list(), created };
+    const email = address(), token = randomToken();
+    if (await db.prepare('select 1 from club_admins a join users u on u.id = a.user_id where a.club_id = ? and u.email = ?').bind(club, email).first()) throw new ApiError(400, 'already_admin');
+    await db.prepare(`insert into club_invites (token_hash, club_id, email, invited_by, expires_at) values (?, ?, ?, ?, ?)
+                      on conflict (club_id, email) do update set token_hash = excluded.token_hash, invited_by = excluded.invited_by, expires_at = excluded.expires_at`)
+      .bind(await sha256(token), club, email, me.id, Date.now() + INVITE_MS).run();
+    return { ...await list(), token };
+  }
+  if (body.action === 'uninvite') {
+    await db.prepare('delete from club_invites where club_id = ? and email = ?').bind(club, address()).run();
+    return list();
   }
   if (body.action === 'remove') {
     const id = target();
     if (id === me.id) throw new ApiError(400, 'cannot_remove_self');
     await db.prepare('delete from club_admins where club_id = ?1 and user_id = ?2 and (select count(*) from club_admins where club_id = ?1) > 1').bind(club, id).run();
-    return { admins: await list() };
+    return list();
   }
   if (body.action === 'reset') {
-    const id = target();
+    const id = target(), token = randomToken();
     if (id === me.id) throw new ApiError(400, 'use_change_password');
-    if (body.key == null) throw new ApiError(400, 'short_password');
-    const key = v.key(body.key);
     const theirs = (await db.prepare('select club_id from club_admins where user_id = ?').bind(id).all<{ club_id: number }>()).results.map((r) => r.club_id);
     if (!theirs.includes(club)) throw new ApiError(400, 'not_admin_target');
-    // An admin of a small club must not take over an account that also runs another club.
+    // An admin of a small club must not take over an account that also runs another club. Checked again when the link is used.
     if (!theirs.every((c) => me.clubs.includes(c))) throw forbidden('other_club_admin');
-    const { salt, hash } = await hashKey(ctx.env, key);
-    await db.batch([
-      db.prepare('update users set pw_salt = ?, pw_hash = ? where id = ?').bind(salt, hash, id),
-      db.prepare('delete from auth_sessions where user_id = ?').bind(id),
-      db.prepare('delete from password_links where user_id = ?').bind(id),
-    ]);
-    return { admins: await list() };
+    await db.prepare('insert into password_links (token_hash, user_id, made_by, expires_at) values (?, ?, ?, ?)').bind(await sha256(token), id, me.id, Date.now() + RESET_MS).run();
+    return { ...await list(), token };
   }
   throw new ApiError(400, 'unknown_action');
 }

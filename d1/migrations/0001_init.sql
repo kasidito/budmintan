@@ -26,6 +26,7 @@ create index auth_sessions_user on auth_sessions (user_id);
 create table password_links (                -- single-use link to set a password
   token_hash text primary key,
   user_id text not null references users (id) on delete cascade,
+  made_by text references users (id) on delete cascade,   -- the admin who reset someone; null = made by the owner's script
   expires_at integer not null                -- ms
 ) without rowid;
 create index password_links_user on password_links (user_id);
@@ -50,6 +51,15 @@ create table club_admins (
   primary key (club_id, user_id)
 ) without rowid;
 create index club_admins_user on club_admins (user_id);
+
+create table club_invites (                  -- single-use link to become an admin of a club
+  token_hash text primary key,
+  club_id integer not null references clubs (id) on delete cascade,
+  email text not null check (email = lower(email)),
+  invited_by text not null references users (id) on delete cascade,
+  expires_at integer not null,               -- ms
+  unique (club_id, email)
+) without rowid;
 
 create table players (
   id integer primary key autoincrement,

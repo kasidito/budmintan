@@ -5,7 +5,7 @@ import { start, stop, reset, client, keyFor, all, one, sql, night, EMAIL, PASSWO
 
 before(start); after(stop); beforeEach(reset);
 const open = async (c, club) => (await c.post(`/clubs/${club}/sessions`, { title: 'คืน', court_modes: ['normal'], flex: 4 })).body;
-const snapshot = async () => JSON.stringify(await Promise.all(['clubs', 'club_admins', 'players', 'sessions', 'session_players', 'matches', 'match_players', 'rating_adjustments', 'pair_rules', 'client_logs'].map((t) => all('select * from ' + t))));
+const snapshot = async () => JSON.stringify(await Promise.all(['clubs', 'club_admins', 'players', 'sessions', 'session_players', 'matches', 'match_players', 'rating_adjustments', 'pair_rules', 'client_logs', 'club_invites', 'password_links', 'users'].map((t) => all('select * from ' + t))));
 
 /* Every route that names a club. Adding a route without adding it here fails the last test of this file. */
 const ROUTES = (sid) => [
@@ -144,45 +144,116 @@ test('pair rules: once per pair, both ways round', async () => {
   assert.deepEqual((await c.get('/clubs/1/rules')).body, []);
 });
 
-test('other admins: list, add, remove, reset', async () => {
-  const c = await client('owner'), adm = (b) => c.post('/clubs/1/admins', b);
-  assert.deepEqual((await adm({ action: 'list' })).body.admins.map((a) => [a.id, a.email, a.me]), [['owner', EMAIL.owner, true]]);
-  assert.equal((await adm({ action: 'add', email: 'new@example.com' })).body.error, 'short_password');
-  assert.equal((await adm({ action: 'add', email: 'bad' })).body.error, 'bad_email');
-  const key = await keyFor('new@example.com', 'start-pass');
-  const r = await adm({ action: 'add', email: 'New@Example.com', key });
-  assert.equal(r.body.created, true); assert.equal(r.body.admins.length, 2);
-  const n = await client(null);
-  assert.equal((await n.post('/auth/sign-in', { email: 'new@example.com', key })).status, 200);
+const adm = (c, body, club = 1) => c.post(`/clubs/${club}/admins`, body);
+const invite = async (c, email, club = 1) => (await adm(c, { action: 'add', email }, club)).body.token;
+const NEW = 'new@example.com';
+
+test('inviting: the link lets a new person set a password and join, once', async () => {
+  const c = await client('owner');
+  const r = await adm(c, { action: 'add', email: ' New@Example.com ' });
+  assert.equal(r.status, 200); assert.match(r.body.token, /^[\w-]{43}$/);
+  assert.deepEqual(r.body.admins.map((a) => [a.id, a.email, a.me]), [['owner', EMAIL.owner, true]]);
+  assert.deepEqual(r.body.invites.map((x) => x.email), [NEW]);
+  assert.equal(await one('select * from users where email = ?', NEW), null);          // no account until the link is used
+  assert.ok(!JSON.stringify(await all('select * from club_invites')).includes(r.body.token));
+  const n = await client(null), token = r.body.token, key = await keyFor(NEW, 'my-own-pass');
+  assert.deepEqual((await n.post('/auth/invite-info', { token })).body, { club: 'ก๊วนแบด', email: NEW, account: false });
+  assert.equal((await n.post('/auth/invite', { token })).status, 422);                // a new account needs a password
+  const j = await n.post('/auth/invite', { token, key });
+  assert.equal(j.status, 200); assert.equal(j.body.user.email, NEW); assert.equal(j.body.club, 1);
   assert.equal((await n.get('/clubs/1/players')).status, 200);
-  assert.equal((await adm({ action: 'remove', id: 'owner' })).body.error, 'cannot_remove_self');
-  const id = r.body.admins.find((a) => !a.me).id;
-  const key2 = await keyFor('new@example.com', 'second-pass');
-  assert.equal((await adm({ action: 'reset', id, key: key2 })).status, 200);
-  assert.equal((await n.get('/auth/me')).body.user, null);           // a reset signs that person out
-  assert.equal((await n.post('/auth/sign-in', { email: 'new@example.com', key: key2 })).status, 200);
-  assert.equal((await adm({ action: 'remove', id })).body.admins.length, 1);
-  assert.equal((await n.get('/clubs/1/players')).status, 403);
-  assert.equal((await adm({ action: 'reset', id: 'owner', key })).body.error, 'use_change_password');
-  assert.equal((await adm({ action: 'x' })).body.error, 'unknown_action');
+  assert.equal((await n.get('/clubs/2/players')).status, 403);
+  assert.equal((await (await client(null)).post('/auth/invite', { token, key })).body.error, 'bad_link');
+  assert.equal((await (await client(null)).post('/auth/sign-in', { email: NEW, key })).status, 200);
+  assert.deepEqual((await adm(c, { action: 'list' })).body.invites, []);
 });
 
-test('adding an existing account keeps its password', async () => {
-  await client('other');
-  const c = await client('owner');
-  const r = await c.post('/clubs/1/admins', { action: 'add', email: EMAIL.other, key: await keyFor(EMAIL.other, 'stolen') });
-  assert.equal(r.body.created, false);
-  const v = await client(null);
-  assert.equal((await v.post('/auth/sign-in', { email: EMAIL.other, key: await keyFor(EMAIL.other, 'stolen') })).status, 401);
+test('inviting: opened twice at once, one account and one winner', async () => {
+  const token = await invite(await client('owner'), NEW), key = await keyFor(NEW, 'p');
+  const rs = await Promise.all([1, 2, 3].map(async () => (await client(null)).post('/auth/invite', { token, key })));
+  assert.equal(rs.filter((r) => r.status === 200).length, 1);
+  assert.equal((await all('select * from users where email = ?', NEW)).length, 1);
+});
+
+test('inviting someone who has an account: only that person, signed in, and their password stays', async () => {
+  const c = await client('owner'), other = await client('other'), token = await invite(c, EMAIL.other), v = await client(null);
+  assert.equal((await v.post('/auth/invite-info', { token })).body.account, true);
+  const key = await keyFor(EMAIL.other, 'stolen');
+  for (const who of [v, c]) { const r = await who.post('/auth/invite', { token, key }); assert.equal(r.status, 403); assert.equal(r.body.error, 'sign_in_first'); }
+  assert.equal((await v.post('/auth/sign-in', { email: EMAIL.other, key })).status, 401);
+  assert.equal((await other.post('/auth/invite', { token })).body.club, 1);
+  assert.equal((await other.get('/clubs/1/players')).status, 200);
   assert.equal((await v.post('/auth/sign-in', { email: EMAIL.other, key: await keyFor(EMAIL.other, PASSWORD) })).status, 200);
 });
 
-test('no reset for someone who also runs a club the caller does not', async () => {
+test('someone who took an email first does not follow it into the next club', async () => {
+  const attacker = await client('other'), sham = await client(null);
+  await sham.post('/auth/invite', { token: await invite(attacker, 'victim@example.com', 2), key: await keyFor('victim@example.com', 'known') });
+  assert.equal((await sham.get('/clubs/2/players')).status, 200);
+  await invite(await client('owner'), 'victim@example.com');
+  assert.equal((await sham.get('/clubs/1/players')).status, 403);
+  assert.equal((await sham.get('/clubs/1/export')).status, 403);
+});
+
+test('an invitation that is old, replaced, cancelled, or made by an admin who has left is dead', async () => {
+  const c = await client('owner'), v = await client(null), key = await keyFor(NEW, 'p');
+  const dead = async (token) => { assert.equal((await v.post('/auth/invite-info', { token })).status, 400); assert.equal((await v.post('/auth/invite', { token, key })).body.error, 'bad_link'); };
+  const first = await invite(c, NEW), second = await invite(c, NEW);
+  await dead(first);
+  await sql('update club_invites set expires_at = ?', Date.now() - 1).run(); await dead(second);
+  assert.deepEqual((await adm(c, { action: 'list' })).body.invites, []);
+  const third = await invite(c, NEW);
+  assert.deepEqual((await adm(c, { action: 'uninvite', email: NEW })).body.invites, []); await dead(third);
   await sql("insert into club_admins (club_id, user_id) values (1, 'other')").run();
-  const c = await client('owner'), key = await keyFor(EMAIL.other, 'stolen');
-  const r = await c.post('/clubs/1/admins', { action: 'reset', id: 'other', key });
+  const kept = await invite(await client('other'), NEW);
+  await adm(c, { action: 'remove', id: 'other' }); await dead(kept);
+  assert.equal(await one('select * from users where email = ?', NEW), null);
+});
+
+test('other admins: bad input, removing, and what the list shows', async () => {
+  const c = await client('owner');
+  assert.equal((await adm(c, { action: 'add', email: 'bad' })).body.error, 'bad_email');
+  assert.equal((await adm(c, { action: 'add', email: EMAIL.owner })).body.error, 'already_admin');
+  assert.equal((await adm(c, { action: 'remove', id: 'owner' })).body.error, 'cannot_remove_self');
+  assert.equal((await adm(c, { action: 'x' })).body.error, 'unknown_action');
+  await sql("insert into club_admins (club_id, user_id) values (1, 'other')").run();
+  const o = await client('other');
+  assert.equal((await adm(c, { action: 'remove', id: 'other' })).body.admins.length, 1);
+  assert.equal((await o.get('/clubs/1/players')).status, 403);
+});
+
+test('resetting a co-admin gives a link; nothing changes until it is used', async () => {
+  const mate = await client('nobody'), old = await keyFor(EMAIL.nobody, PASSWORD);
+  await sql("insert into club_admins (club_id, user_id) values (1, 'nobody')").run();
+  const c = await client('owner'), r = await adm(c, { action: 'reset', id: 'nobody' });
+  assert.equal(r.status, 200); assert.match(r.body.token, /^[\w-]{43}$/);
+  assert.equal((await mate.get('/clubs/1/players')).status, 200);
+  const n = await client(null), key = await keyFor(EMAIL.nobody, 'second');
+  assert.equal((await n.post('/auth/link', { token: r.body.token, key })).status, 200);
+  assert.equal((await mate.get('/auth/me')).body.user, null);
+  assert.equal((await n.post('/auth/sign-in', { email: EMAIL.nobody, key: old })).status, 401);
+  assert.equal((await adm(c, { action: 'reset', id: 'owner' })).body.error, 'use_change_password');
+});
+
+test('no reset for someone who also runs a club the caller does not, nor after that becomes true', async () => {
+  await sql("insert into club_admins (club_id, user_id) values (1, 'other'), (1, 'nobody')").run();
+  const c = await client('owner');
+  const r = await adm(c, { action: 'reset', id: 'other' });
   assert.equal(r.status, 403); assert.equal(r.body.error, 'other_club_admin');
-  assert.equal((await c.post('/clubs/1/admins', { action: 'reset', id: 'nobody', key })).body.error, 'not_admin_target');
+  const { token } = (await adm(c, { action: 'reset', id: 'nobody' })).body, key = await keyFor(EMAIL.nobody, 'stolen');
+  await sql("insert into club_admins (club_id, user_id) values (2, 'nobody')").run();
+  assert.equal((await (await client(null)).post('/auth/link', { token, key })).body.error, 'bad_link');
+  await sql("delete from club_admins where user_id = 'nobody'").run();
+  assert.equal((await adm(c, { action: 'reset', id: 'nobody' })).body.error, 'not_admin_target');
+});
+
+test('a reset link made by an admin who was then removed is dead', async () => {
+  await sql("insert into club_admins (club_id, user_id) values (1, 'nobody')").run();
+  const c = await client('owner'), leaver = await client('nobody');
+  const { token } = (await adm(leaver, { action: 'reset', id: 'owner' })).body;
+  await adm(c, { action: 'remove', id: 'nobody' });
+  assert.equal((await (await client(null)).post('/auth/link', { token, key: await keyFor(EMAIL.owner, 'stolen') })).body.error, 'bad_link');
+  assert.equal((await c.get('/clubs/1/players')).status, 200);
 });
 
 test('live view: the right token, on an open night, and only the trimmed picture', async () => {

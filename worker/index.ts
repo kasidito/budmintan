@@ -23,6 +23,8 @@ const PUBLIC: Route[] = [
   ['POST', '/auth/sign-out', auth.signOut],
   ['POST', '/auth/link-info', auth.linkInfo],
   ['POST', '/auth/link', auth.useLink],
+  ['POST', '/auth/invite-info', auth.inviteInfo],
+  ['POST', '/auth/invite', auth.useInvite],
 ];
 const USER: Route[] = [
   ['POST', '/auth/password', auth.changePassword],

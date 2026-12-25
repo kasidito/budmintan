@@ -1,6 +1,6 @@
 /* End-to-end check of the real UI against tests/fake-supabase.js.
    Run: node tests/smoke.js   (needs Playwright; serves the repo on a local port) */
-const { chromium } = require('playwright');
+const { launch } = require('./browser');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +19,7 @@ function check(name, cond, detail) { results.push({ name, ok: !!cond, detail });
 (async () => {
   await new Promise(r => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await chromium.launch();
+  const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));

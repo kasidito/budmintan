@@ -1,6 +1,6 @@
 /* Second end-to-end pass: the flows smoke.js does not cover, at phone width.
    Run: node tests/flows.js */
-const { chromium } = require('playwright');
+const { launch } = require('./browser');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -40,7 +40,7 @@ const viewText = page => page.textContent('#view');
 (async () => {
   await new Promise(r => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await chromium.launch();
+  const browser = await launch();
 
   /* ---------- self-update: a newer index.html on the server makes the app reload past the cache ---------- */
   {

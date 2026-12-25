@@ -2,7 +2,7 @@
    Plays whole nights with random taps (results, redraws, swaps, rests, check-outs, undo, court changes,
    tab switches) at phone and tablet sizes, in light and dark, and checks invariants after every step.
    Seeded, so a failure can be replayed: node tests/explore.js [seed] [steps] */
-const { chromium } = require('playwright');
+const { launch } = require('./browser');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -124,7 +124,7 @@ async function run(browser, base, label, viewport, scheme, seed) {
 (async () => {
   await new Promise(r => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await chromium.launch();
+  const browser = await launch();
   await run(browser, base, 'phone/light', { width: 390, height: 844 }, 'light', SEED);
   await run(browser, base, 'phone/dark', { width: 375, height: 667 }, 'dark', SEED + 1);
   await run(browser, base, 'ipad/landscape', { width: 1180, height: 820 }, 'light', SEED + 2);

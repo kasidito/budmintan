@@ -1,7 +1,7 @@
 /* Accessibility pass: axe-core (colour contrast, WCAG target size) plus our own 44 px tap-target rule,
    on every tab at phone size in light and dark, and on the iPad in light.
    Run: node tests/a11y.js   (part of npm run e2e) */
-const { chromium } = require('playwright');
+const { launch } = require('./browser');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -74,7 +74,7 @@ async function run(browser, base, label, viewport, scheme) {
 (async () => {
   await new Promise(r => server.listen(0, r));
   const base = 'http://localhost:' + server.address().port + '/';
-  const browser = await chromium.launch();
+  const browser = await launch();
   await run(browser, base, 'phone/light', { width: 390, height: 844 }, 'light');
   await run(browser, base, 'phone/dark', { width: 390, height: 844 }, 'dark');
   await run(browser, base, 'ipad/light', { width: 1180, height: 820 }, 'light');

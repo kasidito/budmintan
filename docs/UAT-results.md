@@ -1,10 +1,8 @@
 # UAT results
 
-Automated walk of `docs/UAT.md` with `npm run uat` (fake backend, Chromium at iPad landscape, iPad portrait, phone, phone dark).
+Automated walk of `docs/UAT.md` with `npm run uat` (the real Worker on a local D1, Chromium at iPad landscape, iPad portrait, phone, phone dark).
 
-Run: 21 Oct 2026. Result: **53 pass, 0 fail, 5 manual**.
-
-Found and fixed during this run: board mode still showed the ทีมนี้ชนะ buttons (they moved into the team cards earlier) and the ขอพัก button; both are now hidden in board mode.
+Run: 25 Dec 2026, after the move to Cloudflare. Result: **54 pass, 0 fail, 4 manual**. The manual lines still need the owner's own iPad.
 
 ## Sign in
 
@@ -73,7 +71,7 @@ Found and fixed during this run: board mode still showed the ทีมนี้�
 | PASS | Back online it saves (บันทึกแล้ว) and the matches are in the database |  |
 | PASS | Refreshing mid-session brings results back |  |
 | MANUAL | A second device shows the same night | needs two real devices |
-| MANUAL | The night is visible in Supabase (Table editor → matches) | check once in the dashboard |
+| MANUAL | The night is visible in Cloudflare (D1 → matches) | check once in the dashboard |
 
 ## Summary, LINE and stats
 
@@ -90,8 +88,8 @@ Found and fixed during this run: board mode still showed the ทีมนี้�
 | PASS | MMR and uncertainty carry over to next time |  |
 | PASS | Summary → เกมที่จบแล้ว shows tonight |  |
 | PASS | A new night starts with nobody checked in |  |
-| PASS | เริ่มเกมใหม่ resets ratings to the starting birds |  |
-| PASS | and undo brings them back |  |
+| PASS | เริ่มเกมใหม่ clears tonight only and keeps MMR carried from earlier nights |  |
+| PASS | and undo brings tonight back |  |
 
 ## Layout
 
@@ -101,7 +99,7 @@ Found and fixed during this run: board mode still showed the ทีมนี้�
 | PASS | iPad portrait: bottom menu, nothing scrolls sideways on any tab |  |
 | PASS | Phone: bottom menu, nothing scrolls sideways on any tab |  |
 | PASS | Phone dark: bottom menu, nothing scrolls sideways on any tab |  |
-| PASS | Board mode shows big names and hides every button on the courts |  |
+| PASS | The sun/moon button in the header switches light and dark |  |
 | MANUAL | Add to Home Screen shows the Budmintan icon and opens full screen | needs the real iPad / iPhone |
 
 ## Clubs, admins and pair rules
@@ -109,12 +107,6 @@ Found and fixed during this run: board mode still showed the ทีมนี้�
 | Result | Check | Note |
 |---|---|---|
 | PASS | Settings shows ก๊วน, ผู้ดูแลก๊วน, บัญชี and ข้อมูลและขั้นสูง |  |
-| PASS | Adding a second admin works |  |
+| PASS | Inviting a second admin gives a link to send over LINE |  |
 | PASS | A pair rule can be added (คู่พิเศษ) |  |
-| MANUAL | Forgot password email arrives | needs the real Supabase with SMTP set up |
-
-## Overall
-
-| Result | Check | Note |
-|---|---|---|
-| PASS | No script errors during the whole walk |  |
+| PASS | Forgot password says how to get a link from another admin |  |

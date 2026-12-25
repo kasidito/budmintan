@@ -624,7 +624,8 @@ async function clubsAndAdmins(browser, base) {
   await p2.context().setOffline(true);
   await p2.fill('#nameIn', 'คนออฟไลน์');
   await p2.click('#addForm button[type=submit]');
-  await p2.waitForSelector('#toast:not([hidden])');
+  // not the toast: the one from the check-in before is still on screen
+  await p2.waitForFunction(() => { const t = document.querySelector('#view').textContent; return t.includes('คนออฟไลน์') && t.includes('รอบันทึก'); }, null, { timeout: 15000 }).catch(() => {});
   check('offline check-in keeps the new member locally', (await p2.textContent('#view')).includes('คนออฟไลน์') && (await p2.textContent('#view')).includes('รอบันทึก'));
   await p2.context().setOffline(false);
   await p2.click('#syncPill');
@@ -701,8 +702,7 @@ async function clubsAndAdmins(browser, base) {
   check('history shows the score', (await viewText(p2)).includes('21–15'));
   await p2.click('[data-tab=people]');
   await p2.click('[data-act=rule-del]');
-  await p2.waitForFunction(() => !document.querySelector('.busy'));
-  check('a rule can be removed', (await db(p2)).pair_rules.length === 1);
+  check('a rule can be removed', await until(d => d.pair_rules.length === 1));
 
   await p2.click('#setBtn');
   await p2.click('[data-act=theme][data-v=dark]');

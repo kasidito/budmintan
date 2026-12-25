@@ -12,7 +12,7 @@
 
   var S = null;   // the session being run (shape documented in CLAUDE.md)
   var ui = { tab: 'play', sel: null, confirm: null, ct: null, editId: null, toast: null, tt: null, user: null, busy: null, status: 'saved', statusMsg: '', undos: [] };
-  var sync = { timer: null, running: false, dirty: false };
+  var sync = { timer: null, running: false, dirty: false, sending: false };       // sending: on its way, not known to be stored
 
   /* ---------- helpers ---------- */
   function $(id) { return document.getElementById(id); }
@@ -164,7 +164,8 @@
   }
   function clubKey() { return 'bmm-club-' + (ui.user ? ui.user.id : 'anon'); }
   function savedClub() { try { return JSON.parse(localStorage.getItem(clubKey()) || 'null'); } catch (e) { return null; } }
-  function writeCache() { if (ui.merge) return; try { localStorage.setItem(cacheKey(), JSON.stringify({ S: S, dirty: sync.dirty, at: Date.now() })); } catch (e) { } }
+  /* What is on its way still counts as unsaved: the app may be closed before the answer comes. */
+  function writeCache() { if (ui.merge) return; try { localStorage.setItem(cacheKey(), JSON.stringify({ S: S, dirty: sync.dirty || sync.sending, at: Date.now() })); } catch (e) { } }
 
   /* ---------- sync ---------- */
   function buildPayload() {
@@ -274,16 +275,16 @@
   }
   async function runSync() {
     if (sync.running || !sync.dirty || ui.merge) return;
-    sync.running = true; sync.dirty = false; setStatus('saving');
+    sync.running = sync.sending = true; sync.dirty = false; setStatus('saving');
     try {
       await flushPending(S);
       if (!S.sessionId) {
-        if (!needsSession()) { writeCache(); setStatus('saved'); return; }
+        if (!needsSession()) { sync.sending = false; writeCache(); setStatus('saved'); return; }
         var theirs = await openOrCreateSession();
         if (theirs) { await startMerge(S, theirs); return; }
       }
       if (!await save()) return;
-      writeCache(); ui.lastSaved = Date.now();
+      sync.sending = false; writeCache(); ui.lastSaved = Date.now();
       pushLive(); sendLogs();
       setStatus(sync.dirty ? 'pending' : 'saved');
     } catch (e) {
@@ -293,7 +294,7 @@
       setStatus(navigator.onLine ? 'error' : 'offline', errMsg(e));
       clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 10000);
     } finally {
-      sync.running = false;
+      sync.running = sync.sending = false;
       if (sync.dirty && ui.status === 'pending') { clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 800); }
     }
   }
@@ -315,7 +316,7 @@
     var theirs = row ? (row.state ? row.state.done : []) : local.sessionId ? (await DB.nightMatches(local.sessionId)).map(M.fromStored) : [];
     var items = M.onlyHere(local, theirs);
     var ask = { local: local, row: row, items: items };
-    if (!items.length) return finishMerge(ask, []);
+    if (!items.length) { sync.sending = false; return finishMerge(ask, []); }
     if (local === S) { sync.dirty = true; writeCache(); setStatus('pending'); }
     ui.sel = null; ui.merge = ask; ui.liveOpen = false; ui.link = null; render();
   }

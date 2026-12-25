@@ -122,6 +122,22 @@ async function closedThenDropped(browser) {
   check('the next night starts from the carried ratings', JSON.stringify((await app.db()).players.map(p => p.start_mmr)) === JSON.stringify(mmr));
   await done(a, b);
 }
+/* the app is swiped away while a result is on its way: before it reaches the server, and after it was stored but not answered */
+async function goneWhileSaving(browser) {
+  for (const lands of [false, true]) {
+    const label = lands ? 'closed before the answer came back' : 'closed before the save arrived';
+    const [a, b] = await evening(browser); await b.context().close();
+    let sent; const onItsWay = new Promise(r => { sent = r; });
+    await a.route('**/sync', async r => { if (lands) await r.fetch(); sent(); });          // never answered
+    await win(a, 0); await onItsWay;
+    await a.evaluate(() => { Storage.prototype.setItem = () => {}; });                       // killed: the page gets no time to write anything more
+    await a.unroute('**/sync'); await a.reload(); await a.waitForSelector('#app:not([hidden])'); await saved(a);
+    const d = await app.db();
+    check(label + ': the result is still there after reopening', (await a.textContent('#doneCount')) === '1', await a.textContent('#doneCount'));
+    check(label + ': it is stored exactly once', d.matches.length === 1 && d.sessions.length === 1, d.matches.length);
+    await done(a);
+  }
+}
 async function sleptThroughANight(browser) {
   await app.reset();
   const b = await device(browser); await b.route('**/sessions/watch**', r => r.abort());                   // B sees nothing of A's night
@@ -190,4 +206,4 @@ async function openedElsewhere(browser) {
 }
 
 const part = (...scenes) => async (browser, a, c) => { app = a; check = c; for (const scene of scenes) await scene(browser); };
-run(__filename, [part(offlineWhileOtherSaves, bothTypedTheSame, lostAnswers), part(closedElsewhere, openedElsewhere), part(closedThenDropped, sleptThroughANight, closeAnswerLost)]);
+run(__filename, [part(offlineWhileOtherSaves, bothTypedTheSame, lostAnswers), part(closedElsewhere, openedElsewhere, goneWhileSaving), part(closedThenDropped, sleptThroughANight, closeAnswerLost)]);

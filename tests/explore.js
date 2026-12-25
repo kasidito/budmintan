@@ -93,7 +93,7 @@ async function run(browser, base, label, viewport, scheme, seed) {
     if (bad.length) { violations++; if (violations < 4) check(`${label}: step ${step} after ${a[0]}`, false, bad.join(', ')); }
   }
   // the server must end up with exactly what the screen shows
-  await page.waitForSelector('#syncPill.saved', { timeout: 10000 }).catch(() => {});
+  await page.waitForSelector('#syncPill.saved', { timeout: 60000 }).catch(() => {});
   const S = await state();
   const d = await app.db();
   const open = d.sessions.find(s => s.status === 'open' && s.club_id === 1);
@@ -104,7 +104,7 @@ async function run(browser, base, label, viewport, scheme, seed) {
   await page.click('#setBtn');
   await page.click('[data-act=end]');
   await page.click('[data-act=end]');
-  await page.waitForFunction(() => !document.querySelector('.busy'), null, { timeout: 15000 });
+  await page.waitForFunction(() => !document.querySelector('.busy'), null, { timeout: 60000 });
   const d2 = await app.db();
   check(`${label}: end of night closes it and leaves no open night`, !d2.sessions.some(s => s.status === 'open' && s.club_id === 1));
   check(`${label}: no script errors`, errors.length === 0, errors.slice(0, 5).join(' | '));

@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "es2024", "lib": ["es2024"], "module": "esnext", "moduleResolution": "bundler",
     "strict": true, "noUncheckedIndexedAccess": true, "noUnusedLocals": true, "noUnusedParameters": true,
-    "noEmit": true, "skipLibCheck": true, "types": ["./worker-configuration.d.ts"]
+    "noEmit": true, "resolveJsonModule": true, "skipLibCheck": true, "types": ["./worker-configuration.d.ts"]
   },
   "include": ["./*.ts"]
 }

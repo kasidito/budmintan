@@ -6,6 +6,7 @@ import * as auth from './auth';
 import * as clubs from './clubs';
 import * as night from './sync';
 import * as read from './read';
+import { backup } from './backup';
 import type { Row } from './validate';
 
 export interface Ctx {
@@ -108,5 +109,15 @@ export default {
     const line = JSON.stringify({ method: request.method, route: log.route, status, ms: Date.now() - t0, written: log.written, error: failure });
     if (status >= 500) console.error(line); else console.log(line);
     return Response.json(data, { status, headers });
+  },
+  async scheduled(event, env): Promise<void> {
+    const t0 = Date.now();
+    try {
+      const made = await backup(env, new Date(event.scheduledTime));
+      console.log(JSON.stringify({ job: 'backup', ms: Date.now() - t0, ...made }));
+    } catch (e) {
+      console.error(JSON.stringify({ job: 'backup', ms: Date.now() - t0, error: e instanceof Error ? e.message.slice(0, 300) : 'unknown' }));
+      throw e;                          // so that Cloudflare lists the run as failed
+    }
   },
 } satisfies ExportedHandler<Env>;

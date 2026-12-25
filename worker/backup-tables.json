@@ -1,0 +1,16 @@
+{
+  "kept": {
+    "users": { "key": "id", "page": 1000, "hidden": ["pw_salt", "pw_hash"] },
+    "clubs": { "key": "id", "page": 1000 },
+    "club_admins": { "key": "club_id, user_id", "page": 2000 },
+    "players": { "key": "id", "page": 1000 },
+    "sessions": { "key": "id", "page": 50, "hidden": ["live", "share_token"] },
+    "session_players": { "key": "session_id, player_id", "page": 5000 },
+    "matches": { "key": "session_id, seq", "page": 2000 },
+    "match_players": { "key": "session_id, seq, player_id", "page": 5000 },
+    "rating_adjustments": { "key": "session_id, idx", "page": 5000 },
+    "pair_rules": { "key": "id", "page": 5000 },
+    "client_logs": { "key": "id", "page": 100 }
+  },
+  "left_out": ["auth_sessions", "password_links", "login_failures", "club_invites"]
+}

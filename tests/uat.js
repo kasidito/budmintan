@@ -41,7 +41,7 @@ async function signIn(p, email, pw) {
   const p = await open(browser, base, { width: 1180, height: 820 });
 
   /* 1. Sign in */
-  item(1, 'Opening the link shows the sign-in screen', await p.isVisible('#loginForm'));
+  item(1, 'Opening the link shows the sign-in screen', await p.waitForSelector('#loginForm', { timeout: 15000 }).then(() => true, () => false));
   await signIn(p, 'admin@example.com', 'nope');
   await p.waitForSelector('.err');
   item(1, 'A wrong password shows an error', (await p.textContent('.err')).length > 0);

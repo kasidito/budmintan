@@ -1,4 +1,5 @@
 # Every test suite, on every pull request and on main. Actions are pinned to a commit so a moved tag cannot change what runs.
+# Ubuntu stays at 24.04 because the pinned Playwright (1.56.1) does not support 26.04.
 name: CI
 on:
   pull_request:
@@ -12,7 +13,7 @@ concurrency:
 jobs:
   checks:
     name: Unit, database, audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,7 +28,7 @@ jobs:
       - run: npm audit --audit-level=high
   ui:
     name: UI (${{ matrix.suite }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -47,7 +48,7 @@ jobs:
           SUITE: ${{ matrix.suite }}
   codeql:
     name: CodeQL (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read

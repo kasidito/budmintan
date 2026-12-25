@@ -25,9 +25,10 @@ export async function watch(ctx: Ctx) {
   return { changed: true, session: row && sessionOut(row) };
 }
 
+/* The + keeps SQLite off the (club_id, player_id) index: with it, one page read every match the club ever played. */
 async function childRows(ctx: Ctx, ids: number[], full: boolean) {
   const q = (table: string, order: string) => ctx.db.prepare(
-    `select * from ${table} where club_id = ?1 and session_id in (select value from json_each(?2)) order by ${order}`).bind(ctx.club, JSON.stringify(ids));
+    `select * from ${table} where +club_id = ?1 and session_id in (select value from json_each(?2)) order by ${order}`).bind(ctx.club, JSON.stringify(ids));
   const rs = await ctx.db.batch<v.Row>([q('matches', 'session_id, seq'), q('match_players', 'session_id, seq, player_id'),
     ...(full ? [q('session_players', 'session_id, player_id'), q('rating_adjustments', 'session_id, idx')] : [])]);
   const byMatch = new Map<string, v.Row[]>();

@@ -1,7 +1,7 @@
 # UAT checklist
 
-Run on the iPad you use at the court (landscape and portrait) and on a phone. Mark each line Pass / Fail and note anything odd.
-`npm run uat` walks the same list against the fake backend and prints PASS / FAIL / MANUAL per line.
+Run on the iPad you use at the court (11-inch, landscape first, then portrait) and on a phone. Mark each line Pass / Fail and note anything odd.
+`npm run uat` walks the same list against the real Worker on a local D1 and prints PASS / FAIL / MANUAL per line.
 
 Tester: ______  Date: ______  Device: ______
 
@@ -54,7 +54,7 @@ Tester: ______  Date: ______  Device: ______
 - [ ] Back online it saves (บันทึกแล้ว) and the matches are in the database
 - [ ] Refreshing mid-session brings results back
 - [ ] A second device shows the same night
-- [ ] The night is visible in Supabase (Table editor → matches)
+- [ ] The night is visible in Cloudflare (D1 → matches)
 
 ## Summary, LINE and stats
 - [ ] ส่งไป LINE shares ranking, games per person, no emoji
@@ -78,9 +78,9 @@ Tester: ______  Date: ______  Device: ______
 
 ## Clubs, admins and pair rules
 - [ ] Settings shows ก๊วน, ผู้ดูแลก๊วน, บัญชี and ข้อมูลและขั้นสูง
-- [ ] Adding a second admin works
+- [ ] Inviting a second admin gives a link to send over LINE
 - [ ] A pair rule can be added (คู่พิเศษ)
-- [ ] Forgot password email arrives
+- [ ] Forgot password says how to get a link from another admin
 
 ## Overall
 - [ ] No script errors during the whole walk
@@ -88,6 +88,7 @@ Tester: ______  Date: ______  Device: ______
 ## Only on real devices
 - [ ] Add to Home Screen shows the Budmintan icon and opens full screen (iPad and iPhone)
 - [ ] A second device signed in to the same club shows the same night
-- [ ] Supabase Table editor → matches shows tonight
-- [ ] Forgot password: the email arrives and its link sets a new password (needs SMTP, see README)
+- [ ] Cloudflare → D1 → matches shows tonight
+- [ ] ส่งลิงก์ opens the share sheet with LINE; the invited person sets a password and lands in the club
+- [ ] One iPad offline, a result saved on each device, back online: the app asks and keeps both results
 - [ ] On a real night: ratings and "ยังไม่นิ่ง" feel right; ขอพัก, คู่พิเศษ and scores behave as expected

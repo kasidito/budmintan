@@ -1,14 +1,14 @@
 /* Players' live view (live.html#<token>): courts, who is next and the queue for tonight, read-only.
-   Polls public.live_night(token) every 8 s while the page is visible; the admin app writes the picture
+   Asks POST /api/live every 15 s while the page is visible; the admin app writes the picture
    (sessions.live) after each save. No MMR, no history, no login. */
 (function () {
   'use strict';
   var BIRDS = [['chick', 'ลูกเจี๊ยบ'], ['sparrow', 'นกกระจอก'], ['pigeon', 'นกพิราบ'], ['hawk', 'เหยี่ยว'], ['eagle', 'อินทรี'], ['phoenix', 'ฟีนิกซ์']];
   var MODE = { normal: 'ปกติ', competitive: 'แข่งขัน', social: 'สังสรรค์' };
-  var POLL = 8000;
+  var POLL = 15000;
   var el = document.getElementById('live');
   var token = (location.hash || '').replace(/^#/, '').trim();
-  var client = null, timer = null, last = null, failures = 0;
+  var timer = null, last = null, failures = 0;
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function mins(ts) { return ts ? Math.max(0, Math.floor((Date.now() - ts) / 60000)) : 0; }
@@ -44,12 +44,13 @@
 
   async function load() {
     try {
-      var r = await client.rpc('live_night', { p_token: token });
-      if (r.error) throw new Error(r.error.message);
+      var res = await fetch('/api/live', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: token }) });
+      if (!res.ok) throw new Error('server error ' + res.status);
+      var d = await res.json();
       failures = 0;
-      if (!r.data) { message('ลิงก์นี้ใช้ไม่ได้แล้ว', 'คืนนี้อาจจบไปแล้ว หรือผู้ดูแลเปลี่ยนลิงก์ ขอ QR ใหม่จากผู้ดูแลก๊วน'); return; }
-      if (!r.data.live) { message('ยังไม่มีคิว', 'ผู้ดูแลยังไม่ได้จัดสนามคืนนี้ หน้านี้จะอัปเดตเอง'); return; }
-      last = r.data; render(r.data);            // every poll, so the minute counters keep moving
+      if (!d) { message('ลิงก์นี้ใช้ไม่ได้แล้ว', 'คืนนี้อาจจบไปแล้ว หรือผู้ดูแลเปลี่ยนลิงก์ ขอ QR ใหม่จากผู้ดูแลก๊วน'); return; }
+      if (!d.live) { message('ยังไม่มีคิว', 'ผู้ดูแลยังไม่ได้จัดสนามคืนนี้ หน้านี้จะอัปเดตเอง'); return; }
+      last = d; render(d);            // every poll, so the minute counters keep moving
     } catch (e) {
       failures++;
       if (!last) message('โหลดไม่ได้', 'เช็กอินเทอร์เน็ต แล้วหน้านี้จะลองใหม่เอง');
@@ -62,7 +63,5 @@
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') load().then(schedule); });
 
   if (!token || token.length < 16) { message('ลิงก์ไม่ครบ', 'สแกน QR จากผู้ดูแลก๊วนอีกครั้ง'); return; }
-  var cfg = window.APP_CONFIG;
-  client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: false, autoRefreshToken: false } });
   load().then(schedule);
 })();

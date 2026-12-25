@@ -9,7 +9,7 @@ Update this table at every gate. Work only on the first phase that is not Done.
 | Phase | Goal | Status |
 |---|---|---|
 | 0 | Real nights on the current app | Closed 25 Dec 2026: the database is paused, so the real nights are played after Phase 1 |
-| 1 | One Cloudflare Worker + D1, staging | In progress (step 2) |
+| 1 | One Cloudflare Worker + D1, staging | Live since 25 Dec 2026. Done after the owner has checked it on the real iPad and played the first night on it |
 | 2 | TypeScript + Vite, UI unchanged | Not started |
 | 3 | Preact, one tab at a time | Not started |
 | 4 | Sell-ready (outline only) | Not started |
@@ -31,10 +31,10 @@ Made 25 Oct 2026 unless dated otherwise.
 
 These hold in every phase. A phase that breaks one is not done.
 
-1. **Green.** Every suite passes: `npm test`, `npm run e2e`, `npm run explore`, `npm run test:db`, `npm run uat`. Record the counts at the start of a phase (the baseline) and end with the same or more passing checks. Last known baseline (22 Oct 2026): unit 26, flows 144, smoke 35, a11y 45, UAT 53 pass / 0 fail / 5 manual, explore 20/20.
+1. **Green.** Every suite passes: `npm test`, `npm run e2e`, `npm run explore`, `npm run test:db`, `npm run uat`. Record the counts at the start of a phase (the baseline) and end with the same or more passing checks. Last known baseline (22 Oct 2026): unit 26, flows 144, smoke 35, a11y 45, UAT 53 pass / 0 fail / 5 manual, explore 20/20. After step 3 of Phase 1 (25 Dec 2026): unit 33, API 72, smoke 35, flows 182, devices 37, a11y 132, UAT 54 / 0 / 4, explore 20/20.
 2. **Unsynced data survives the upgrade.** A phone may hold a local cache with `dirty: true` written by the old build. The new build reads it and syncs it. Keep these localStorage keys and their meaning: `bmm-cache-<userId>-<clubId>` (`{ S, dirty, … }`, `S.v === 4`), `bmm-club-<userId>`, `bmm-theme`, `bmm-wake`, `bmm-logs`, `bmm-upd`, `bmm-dev`.
 3. **The `db.js` contract is frozen.** Function names, arguments, returned shapes and error codes stay as they are while the inside moves from Supabase to the API, so `app.js` cannot tell the difference except at sign-in. Once Phase 1 is Done, Phases 2 and 3 add no database migrations.
-4. **Tests run the real thing.** Until step 3 of Phase 1, supabase-js stays the pinned script from jsDelivr and the e2e suites swap it for `tests/fake-supabase.js` by routing `**/supabase.js`. After it, they run against the Worker on a local D1, and no second copy of the database rules is kept.
+4. **Tests run the real thing.** The e2e suites run against the Worker on a local D1, and no second copy of the database rules is kept.
 5. **Same behaviour, same look.** Product rules in `CLAUDE.md` still apply (Thai UI, no emoji, 44 px targets, colour tokens, never auto-draw, matching and rating rules). A visible change during a migration phase is a bug unless the owner asked for it.
 6. **Safe deploys.** Work on a branch `stack/phase-N[-step]`. Merge to `main` only when green and after the owner says OK. Never merge between 17:00 and 24:00 Asia/Bangkok, when nights run.
 
@@ -71,8 +71,12 @@ Steps:
    - `P0002` after the night was closed elsewhere. Today `runSync` opens a new night and sends every match again. Reproduced on the current app on 25 Dec 2026: a match saved before the closing was stored in both nights, and the ratings carried by the closing went back to the values from before the night. Only matches that are not in the closed night may be sent, on top of the ratings it carried.
 
    The e2e suites run against the real Worker on a local D1, replacing `tests/fake-supabase.js`. Pages opened on `github.io` forward to the new address.
+   Built 25 Dec 2026 (`js/merge.js`, `startMerge` in `js/app.js`, `tests/devices.js`). Main device for checks: 11-inch iPad on its side (owner, 25 Dec 2026).
 4. Move the data. The owner frees a Supabase slot and resumes the project; open the old app on every device that used it and wait for "saved", because unsynced data does not follow to a new address. Export every table with its ids and the admins' emails, **outside this public repo**. Import with the same ids, then compare row counts, every member's MMR and every result.
+   Done 25 Dec 2026: exported with a checksum, imported with `tools/import-supabase.js`, every value of every row compared. The owner confirmed that no device held unsaved results.
 5. Merge step 3 after the owner's OK.
+
+Checked on staging, 25 Dec 2026 (iPad landscape, Chromium): an evening of 24 people and 40 matches with two devices and one conflict stored 40 matches, no losses or doubles, about 450 rows written by the saves; a restore with Time Travel took 3 seconds and gave back identical totals. CPU median 2 to 3 ms; the 99th percentile was 10 to 21 ms, over the 10 ms of the free plan, on a few requests per run. Cloudflare failed none of them. Watch this in the first real nights.
 
 Done when: a full trial night (24 people, about 40 matches) works on the real address and writes no more than 10,000 rows; CPU of sign-in and sync is measured on the deployed Worker; a database restore was rehearsed on staging; `/CLAUDE.md` and `/docs/` return 404; Status says Done.
 

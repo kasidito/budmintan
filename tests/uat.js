@@ -1,34 +1,28 @@
-/* Walks docs/UAT.md against tests/fake-supabase.js and prints one line per checklist item:
-   PASS / FAIL, or MANUAL for the few items that need a real device or the real Supabase.
+/* Walks docs/UAT.md against the real Worker on a local D1 (tests/app-server.js) and prints one line per checklist item:
+   PASS / FAIL, or MANUAL for the few items that need a real device or the real site.
    Run: node tests/uat.js   (screenshots go to $UAT_SHOTS if set) */
 const { launch } = require('./browser');
-const http = require('http');
+const { start } = require('./app-server');
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const fake = fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8');
-const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png' };
-const server = http.createServer((req, res) => {
-  const p = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
-  fs.readFile(p, (e, buf) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[path.extname(p)] || 'text/plain' }); res.end(buf); });
-});
+let app;
 const SHOTS = process.env.UAT_SHOTS;
 const out = [];
 const item = (sec, name, ok, note) => out.push({ sec, name, res: ok === null ? 'MANUAL' : ok ? 'PASS' : 'FAIL', note: note || '' });
 const POST = 'พุธ 21 ตค 20:00 - 22:00  3 สนาม\n1. ชิน \n2. โฟล์ค\n3. เดือน\n4. นัทซ้าย\n5. เปตอง \n6. ป๊อป \n7. Ard\n8. ภู \n9. กร\n10. ตรัย\n11. บีม\n12. Yiip\n13. ตั้ง\n14. มิว\n15. \n------------------\n16.\n\nถอนชื่อหลังอังคารเที่ยงแล้วไม่มีคนแทนหารค่าสนามนะคะ';
 
 async function open(browser, base, vp, scheme) {
-  const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme || 'light' });
+  const ctx = await browser.newContext({ isMobile: true, hasTouch: true, viewport: vp, colorScheme: scheme || 'light' });
   const page = await ctx.newPage();
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
-  await page.route('**/supabase.js', r => r.fulfill({ body: fake, contentType: 'application/javascript' }));
   await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }));
   await page.goto(base);
   return page;
 }
-const db = p => p.evaluate(() => window.__fakeDb());
+const db = () => app.db();
 const S = p => p.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('bmm-cache-u1-')) return JSON.parse(localStorage.getItem(k)).S; return null; });
 const text = p => p.textContent('#view');
 const shot = async (p, n) => { if (SHOTS) await p.screenshot({ path: path.join(SHOTS, n + '.png') }); };
@@ -41,8 +35,8 @@ async function signIn(p, email, pw) {
 }
 
 (async () => {
-  await new Promise(r => server.listen(0, r));
-  const base = 'http://localhost:' + server.address().port + '/';
+  app = await start();
+  const base = app.base;
   const browser = await launch();
   const p = await open(browser, base, { width: 1180, height: 820 });
 
@@ -169,12 +163,12 @@ async function signIn(p, email, pw) {
   /* 6. Saving and connection */
   await p.waitForSelector('#syncPill.saved', { timeout: 8000 });
   item(6, 'The header shows บันทึกแล้ว after each change', true);
-  await p.evaluate(() => { window.__fakeOffline = true; });
+  await p.context().setOffline(true);
   await p.click('[data-act=win][data-ci="2"][data-s="0"]');
   await p.click('[data-act=save][data-ci="2"]');
   await p.waitForSelector('#syncPill.offline, #syncPill.error', { timeout: 8000 }).catch(() => {});
   item(6, 'Offline: the app keeps working and the header warns', (await S(p)).done.length === 2 && /offline|error/.test(await p.getAttribute('#syncPill', 'class')));
-  await p.evaluate(() => { window.__fakeOffline = false; });
+  await p.context().setOffline(false);
   await p.click('#syncPill');
   await p.waitForSelector('#syncPill.saved', { timeout: 12000 });
   d = await db(p);
@@ -182,7 +176,7 @@ async function signIn(p, email, pw) {
   await p.reload(); await p.waitForSelector('#app:not([hidden])');
   item(6, 'Refreshing mid-session brings results back', (await S(p)).done.length === 2 && (await p.textContent('#doneCount')) === '2');
   item(6, 'A second device shows the same night', null, 'needs two real devices');
-  item(6, 'The night is visible in Supabase (Table editor → matches)', null, 'check once in the dashboard');
+  item(6, 'The night is visible in Cloudflare (D1 → matches)', null, 'check once in the dashboard');
 
   /* 7. Summary, LINE, stats */
   await p.evaluate(() => { window.__shared = []; navigator.share = t => { window.__shared.push(t.text); return Promise.resolve(); }; });
@@ -241,23 +235,26 @@ async function signIn(p, email, pw) {
   await p.click('#setBtn');
   const t10 = await text(p);
   item(10, 'Settings shows ก๊วน, ผู้ดูแลก๊วน, บัญชี and ข้อมูลและขั้นสูง', ['ก๊วน', 'ผู้ดูแลก๊วน', 'บัญชี', 'ข้อมูลและขั้นสูง'].every(x => t10.includes(x)));
-  await p.fill('#admEmail', 'second@example.com'); await p.fill('#admPw', 'second-pass-1');
+  await p.fill('#admEmail', 'second@example.com');
   await p.click('#adminAddForm button[type=submit]');
-  await p.waitForFunction(() => !document.querySelector('.busy'));
-  item(10, 'Adding a second admin works', (await text(p)).includes('second@example.com'));
+  await p.waitForSelector('.livelink');
+  const invited = await p.textContent('.livelink');
+  await p.click('[data-act=link-close]');
+  item(10, 'Inviting a second admin gives a link to send over LINE', /#invite=/.test(invited) && (await text(p)).includes('second@example.com'));
   await p.click('[data-tab=people]');
   const ids = (await db(p)).players.filter(x => x.club_id === 1);
   await p.selectOption('#ruleA', String(ids[0].id)); await p.selectOption('#ruleB', String(ids[1].id)); await p.selectOption('#ruleKind', 'with');
   await p.click('#ruleForm button[type=submit]');
   await p.waitForSelector('[data-act=rule-del]');
   item(10, 'A pair rule can be added (คู่พิเศษ)', (await db(p)).pair_rules.length === 1);
-  item(10, 'Forgot password email arrives', null, 'needs the real Supabase with SMTP set up');
+  await p.click('#setBtn'); await p.click('[data-act=logout]'); await p.waitForSelector('#loginForm'); await p.click('[data-act=forgot]');
+  item(10, 'Forgot password says how to get a link from another admin', (await p.textContent('#gate')).includes('ส่งลิงก์ตั้งรหัส'));
 
   item(0, 'No script errors during the whole walk', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
-  await browser.close(); server.close();
+  await browser.close(); await app.close();
   let fail = 0, manual = 0;
   out.forEach(r => { if (r.res === 'FAIL') fail++; if (r.res === 'MANUAL') manual++; console.log(`${r.res.padEnd(6)} [${r.sec}] ${r.name}${r.note ? '  -> ' + r.note : ''}`); });
   console.log(`\n${out.length - fail - manual} pass, ${fail} fail, ${manual} manual`);
   if (process.env.UAT_JSON) fs.writeFileSync(process.env.UAT_JSON, JSON.stringify(out, null, 2));
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error(e); server.close(); process.exit(1); });
+})().catch(e => { console.error(e); process.exit(1); });

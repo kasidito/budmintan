@@ -1,31 +1,25 @@
-/* End-to-end check of the real UI against tests/fake-supabase.js.
+/* End-to-end check of the real UI against the real Worker on a local D1 (tests/app-server.js).
    Run: node tests/smoke.js   (needs Playwright; serves the repo on a local port) */
-const { launch } = require('./browser');
-const http = require('http');
+const { launch, IPAD } = require('./browser');
+const { start } = require('./app-server');
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const fake = fs.readFileSync(path.join(__dirname, 'fake-supabase.js'), 'utf8');
-const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png' };
-const server = http.createServer((req, res) => {
-  const p = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
-  fs.readFile(p, (e, buf) => { if (e) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': types[path.extname(p)] || 'text/plain' }); res.end(buf); });
-});
+let app;
 
 const results = [];
 function check(name, cond, detail) { results.push({ name, ok: !!cond, detail }); }
 
 (async () => {
-  await new Promise(r => server.listen(0, r));
-  const base = 'http://localhost:' + server.address().port + '/';
+  app = await start();
+  const base = app.base;
   const browser = await launch();
-  const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  const page = await browser.newPage(IPAD);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/supabase.js', r => r.fulfill({ body: fake, contentType: 'application/javascript' }));
   await page.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }));
-  const db = () => page.evaluate(() => window.__fakeDb());
+  const db = () => app.db();
   const waitSaved = () => page.waitForSelector('#syncPill.saved', { timeout: 8000 });
 
   await page.goto(base);
@@ -106,13 +100,13 @@ function check(name, cond, detail) { results.push({ name, ok: !!cond, detail });
   check('reload resumes with courts and results intact', (await page.$$eval('.match', els => els.length)) === 2 && (await page.textContent('#doneCount')) === '1');
 
   // offline: change is kept locally and saved once back online
-  await page.evaluate(() => { window.__fakeOffline = true; });
+  await page.context().setOffline(true);
   await page.click('[data-act=win][data-ci="1"][data-s="1"]');
   await page.click('[data-act=save][data-ci="1"]');
   await page.waitForSelector('#syncPill.error, #syncPill.offline', { timeout: 8000 });
   check('failed save is shown in the header', true);
   check('local cache marks unsynced work', await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('bmm-cache') && JSON.parse(localStorage.getItem(k)).dirty)));
-  await page.evaluate(() => { window.__fakeOffline = false; });
+  await page.context().setOffline(false);
   await page.click('#syncPill');
   await waitSaved();
   check('tapping the status retries and saves', (await db()).matches.length === 2);
@@ -141,9 +135,9 @@ function check(name, cond, detail) { results.push({ name, ok: !!cond, detail });
   await page.screenshot({ path: path.join(__dirname, '..', '..', 'smoke-ipad.png') });
   check('no script errors', errors.length === 0, errors.join(' | '));
 
-  await browser.close(); server.close();
+  await browser.close(); await app.close();
   let failed = 0;
   results.forEach(r => { if (!r.ok) failed++; console.log((r.ok ? 'ok   ' : 'FAIL ') + r.name + (r.ok || r.detail == null ? '' : '  -> ' + r.detail)); });
   console.log(`\n${results.length - failed}/${results.length} passed`);
   process.exit(failed ? 1 : 0);
-})().catch(e => { console.error(e); server.close(); process.exit(1); });
+})().catch(e => { console.error(e); process.exit(1); });

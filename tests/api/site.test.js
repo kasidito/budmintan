@@ -31,6 +31,15 @@ test('pages carry a policy that runs only our own scripts and cannot be framed',
     assert.match(r.headers.get('cache-control'), /max-age=0/);
   }
 });
+test('the old address forwards to the new one and never answers as the app', async () => {
+  const { default: old } = await import('../../tools/old-address/worker.js');
+  const ask = path => old.fetch(new Request('https://budmintan.budmintan.workers.dev' + path));
+  for (const [path, to] of [['/', '/'], ['/live.html', '/live.html'], ['/?v=1', '/?v=1'], ['//evil.example/x', '//evil.example/x']]) {
+    const r = ask(path); assert.equal(r.status, 302);
+    assert.equal(r.headers.get('location'), 'https://app.budmintan.workers.dev' + to); assert.equal(new URL(r.headers.get('location')).host, 'app.budmintan.workers.dev');
+  }
+  assert.equal(ask('/api/me').status, 410);
+});
 test('pages hold no inline script and nothing from another site but the font', () => {
   for (const page of ['index.html', 'live.html']) {
     const html = readFileSync(new URL('../../' + page, import.meta.url), 'utf8');

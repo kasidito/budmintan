@@ -2,7 +2,7 @@
 // Cloudflare deploys both from GitHub (Workers Builds): see Hosting in CLAUDE.md.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "budmintan",
+  "name": "app",              // the address: app.budmintan.workers.dev
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,

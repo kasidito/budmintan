@@ -9,7 +9,7 @@ Update this table at every gate. Work only on the first phase that is not Done.
 | Phase | Goal | Status |
 |---|---|---|
 | 0 | Real nights on the current app | Closed 25 Dec 2026: the database is paused, so the real nights are played after Phase 1 |
-| 1 | One Cloudflare Worker + D1, staging | In progress (step 1) |
+| 1 | One Cloudflare Worker + D1, staging | In progress (step 2) |
 | 2 | TypeScript + Vite, UI unchanged | Not started |
 | 3 | Preact, one tab at a time | Not started |
 | 4 | Sell-ready (outline only) | Not started |
@@ -24,6 +24,7 @@ Made 25 Oct 2026 unless dated otherwise.
 - Selling will be a monthly subscription per club. Plans are not decided: build nothing plan-specific until the owner decides.
 - Target stack: TypeScript (strict), Vite, Preact, one Cloudflare Worker (static files and API), D1, GitHub Actions.
 - **Free plans only until the first paying club** (27 Oct 2026): GitHub Free, Cloudflare Workers Free and D1 Free. No domain purchase: Phase 1 uses `<name>.workers.dev`. Buying a domain later means one more URL change and reinstall, so do it once, at Phase 4 at the latest.
+- **Stack and design review** (25 Dec 2026): keep the direction, no rebuild. The Worker is TypeScript from the start; a night carries a version so an old copy cannot overwrite a newer one; D1 is created in Asia-Pacific. Order after Phase 1: three real nights, Phase 2 (which also splits `app.js` into modules), a service worker, and only then decide whether Phase 3 (Preact) is still worth doing. Buy a domain before selling. Not now: Next.js, React, an ORM, microservices, an event log, Durable Objects.
 - **Free-plan guards.** Limits are shared by the whole Cloudflare account and reset at 07:00 Bangkok time (checked in Cloudflare's docs, 25 Dec 2026): 100,000 requests a day, 100,000 D1 rows written a day, 500 MB per database, 7 days of Time Travel. Past a limit the API fails until the reset; the app keeps working from the device's cache. Warn at 70 %, and keep a private weekly export. Move to Workers Paid (from $5 a month) at the first paying club. Check the pricing page before relying on a figure.
 
 ## Invariants
@@ -56,7 +57,7 @@ Design points:
 1. **Sync.** `sync_session` deletes and rewrites the whole night on each save. D1 Free allows 100,000 written rows a day for the account, so the new one upserts from `json_each`, writes only rows that changed, addresses a match by `(session_id, seq)`, and runs in one `batch()` so it all lands or none does. Sending it twice gives the same result.
 2. **Permissions.** D1 has no row level security. Every route goes through one `requireClub(user, clubId)` and checks that a player belongs to the night's club. Every case in `tests/db/permissions.sql` becomes an API test.
 3. **Sign-in.** An `HttpOnly` cookie; D1 stores only a hash of the token. A free Worker has 10 ms of CPU per request, so the browser stretches the password (PBKDF2) and the server hashes that again with a salt and limits failed attempts. The device keeps the admin's id and email so the app still opens offline.
-4. **Passwords.** Old ones cannot be moved. Each admin sets a new one from a single-use link. Forgot-password email goes away; another admin resets it, and a script makes a link for the owner.
+4. **Passwords.** Old ones cannot be moved. Each admin sets a new one from a single-use link. Forgot-password email goes away; another admin makes a reset link, and a script makes a link for the owner. **Admins are invited by link** (owner's call, 25 Dec 2026): no one sets a password for someone else. `add` gives a single-use link, good for 7 days, that the admin sends over LINE; a new person sets a password with it, someone with an account signs in first. `reset` gives a 24-hour link. Step 3 builds the screens; the one for `sign_in_first` must say what to do when someone else already registered the email (use another email, or a link from the owner's script).
 5. **Two devices.** Realtime becomes a check every 8 s while the page is visible, with the same rules as `onRemoteNight`. The players' page goes from 8 s to 15 s to stay inside 100,000 requests a day.
 6. **Safety.** Security headers and a CSP, `qrcode-generator` served from the repo, input checks and size limits on every route, `Origin` check on writes, rate limits on sign-in and the live page, secrets only in Cloudflare. Staging is a separate Worker and a separate D1.
 
@@ -64,7 +65,12 @@ Steps:
 
 1. Repo groundwork: skills, CI, this file, no more keep-awake job.
 2. Worker, D1 schema, API and permission tests, staging. The current app is not affected.
-3. Switch `db.js`, `live.js` and sign-in. The e2e suites run against the real Worker on a local D1, replacing `tests/fake-supabase.js`. Pages opened on `github.io` forward to the new address.
+   Staging is `budmintan-staging.budmintan.workers.dev` (test data only; `npx wrangler deploy --env staging`). Measured there on 25 Dec 2026, CPU median / p99: sign-in 4.1 / 5.5 ms, sync of a full night 3.6 / 6.0 ms. Lists of past nights took 21 ms for 50 nights, so a page is at most 10: `days` 5.5 / 6.9 ms, `nights` 5.7 / 10.6 ms, `nights?full=1` 6.6 / 8.5 ms (15 requests each, none failed).
+3. Switch `db.js`, `live.js` and sign-in. `db.js` must fetch past nights page by page (`after` = `next`), 10 nights a page. `app.js` also has to handle two cases, and the owner sees the screens first:
+   - `CONFLICT`: another device saved first.
+   - `P0002` after the night was closed elsewhere. Today `runSync` opens a new night and sends every match again. Reproduced on the current app on 25 Dec 2026: a match saved before the closing was stored in both nights, and the ratings carried by the closing went back to the values from before the night. Only matches that are not in the closed night may be sent, on top of the ratings it carried.
+
+   The e2e suites run against the real Worker on a local D1, replacing `tests/fake-supabase.js`. Pages opened on `github.io` forward to the new address.
 4. Move the data. The owner frees a Supabase slot and resumes the project; open the old app on every device that used it and wait for "saved", because unsynced data does not follow to a new address. Export every table with its ids and the admins' emails, **outside this public repo**. Import with the same ids, then compare row counts, every member's MMR and every result.
 5. Merge step 3 after the owner's OK.
 
